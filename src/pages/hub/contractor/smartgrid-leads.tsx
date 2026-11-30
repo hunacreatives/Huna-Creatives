@@ -232,7 +232,7 @@ export default function SmartGridLeadsPage() {
           return;
         }
 
-        // Fetch initial queue (40 unassigned leads)
+        // Fetch initial queue (60 unassigned leads)
         await loadQueue(pId, hubUser.id);
       } catch (err) {
         console.error('Init error:', err);
@@ -310,7 +310,7 @@ export default function SmartGridLeadsPage() {
           .limit(200);
         if (error) throw error;
         // Skip leads this caller has already tried 3+ times
-        return ((data || []) as Lead[]).filter(lead => ((lead.caller_attempts || {})[userId] || 0) < 3).slice(0, 40);
+        return ((data || []) as Lead[]).filter(lead => ((lead.caller_attempts || {})[userId] || 0) < 3).slice(0, 60);
       };
 
       // Pre-assigned leads first, otherwise the unassigned pool. If another caller
