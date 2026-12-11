@@ -441,6 +441,7 @@ export default function NotificationBell() {
       announcement:          { icon: 'ri-megaphone-line',          iconBg: 'bg-orange-50',  iconColor: 'text-orange-500' },
       attendance:            { icon: 'ri-time-line',               iconBg: 'bg-sky-50',     iconColor: 'text-sky-600' },
       notice_to_explain:     { icon: 'ri-file-warning-line',       iconBg: 'bg-amber-50',   iconColor: 'text-amber-600' },
+      hr_letter:             { icon: 'ri-mail-open-line',          iconBg: 'bg-orange-50',  iconColor: 'text-orange-500' },
       default:               { icon: 'ri-notification-3-line',    iconBg: 'bg-gray-50',    iconColor: 'text-gray-400' },
     };
 

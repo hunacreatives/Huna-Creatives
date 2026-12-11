@@ -17,6 +17,7 @@ const navItems = [
   { to: '/hub/admin/contractors', label: 'Employees', icon: 'ri-team-line' },
   { to: '/hub/admin/attendance', label: 'Attendance', icon: 'ri-time-line' },
   { to: '/hub/admin/documents', label: 'Contracts', icon: 'ri-file-text-line', ownerOnly: true },
+  { to: '/hub/admin/letters', label: 'Letters', icon: 'ri-mail-send-line' },
   { to: '/hub/admin/performance', label: 'Performance', icon: 'ri-medal-line', ownerOnly: true },
   { divider: true, label: 'Approvals' },
   { to: '/hub/admin/requests', label: 'Request Center', icon: 'ri-inbox-line' },

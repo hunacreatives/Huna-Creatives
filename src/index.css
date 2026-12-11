@@ -223,6 +223,10 @@
 .email-canvas hr { border: 0; border-top: 1px solid #ebe1d6; margin: 12px 0 28px; }
 .email-canvas hr.ProseMirror-selectednode { border-top-color: #ef6323; }
 .email-canvas.email-read > :last-child { margin-bottom: 0; }
+/* HR letters read like a document: left-aligned, lists in the flow. */
+.letter-canvas { text-align: left; }
+.letter-canvas ul, .letter-canvas ol { display: block; }
+.letter-canvas h2:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .email-canvas p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
   color: #b0b6b8;

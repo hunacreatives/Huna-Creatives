@@ -46,7 +46,7 @@ const HUB_PAGES = [
   { label: 'My Payouts', description: 'Submit payslip & payment history', icon: 'ri-money-dollar-circle-line', path: '/hub/contractor/payouts', keywords: ['payout', 'payslip', 'salary', 'payment', 'submit', 'payroll', 'earn', 'money', 'income'] },
   { label: 'Time Off', description: 'Leave, vacation & sick days', icon: 'ri-calendar-check-line', path: '/hub/contractor/timeoff', keywords: ['time off', 'leave', 'vacation', 'sick', 'pto', 'absence', 'holiday', 'rest'] },
   { label: 'Overtime', description: 'Log & track overtime', icon: 'ri-time-line', path: '/hub/contractor/overtime', keywords: ['overtime', 'ot', 'extra hours', 'extra', 'additional'] },
-  { label: 'Documents', description: 'Contracts, files & signing', icon: 'ri-file-text-line', path: '/hub/contractor/documents', keywords: ['documents', 'files', 'contract', 'sign', 'upload', 'pdf', 'forms'] },
+  { label: 'Documents', description: 'Contracts, files & signing', icon: 'ri-file-text-line', path: '/hub/contractor/documents', keywords: ['documents', 'files', 'contract', 'sign', 'upload', 'pdf', 'forms', 'letter', 'letters', 'memo'] },
   { label: 'Attendance', description: 'Daily hours & clock log', icon: 'ri-calendar-todo-line', path: '/hub/contractor/dashboard', keywords: ['attendance', 'hours', 'clock', 'daily', 'log', 'slack', 'check in'] },
   { label: 'Profile', description: 'Your account & settings', icon: 'ri-user-line', path: '/hub/contractor/dashboard', keywords: ['profile', 'account', 'settings', 'name', 'email', 'info'] },
 ];

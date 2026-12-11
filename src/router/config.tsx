@@ -32,6 +32,7 @@ const HubAdminAccess = lazy(() => import('../pages/hub/admin/access/page'));
 const HubAdminAuditLog = lazy(() => import('../pages/hub/admin/auditlog/page'));
 const HubAdminSettings = lazy(() => import('../pages/hub/admin/settings/page'));
 const HubAdminPayroll = lazy(() => import('../pages/hub/admin/payroll/page'));
+const HubAdminLetters = lazy(() => import('../pages/hub/admin/letters/page'));
 const HubAdminPayouts = lazy(() => import('../pages/hub/admin/payouts/page'));
 const HubAdminDocRequests = lazy(() => import('../pages/hub/admin/docrequests/page'));
 const HubAdminInvoiceBuilder = lazy(() => import('../pages/hub/admin/invoice-builder/page'));
@@ -174,6 +175,7 @@ const routes: RouteObject[] = [
   { path: '/hub/admin/performance', element: withOwnerGate(<HubAdminPerformance />) },
   { path: '/hub/admin/settings', element: withAdminGate(<HubAdminSettings />) },
   { path: '/hub/admin/payroll', element: withAdminGate(<HubAdminPayroll />) },
+  { path: '/hub/admin/letters', element: withAdminGate(<HubAdminLetters />) },
   { path: '/hub/admin/payouts', element: withAdminGate(<HubAdminPayouts />) },
   { path: '/hub/admin/docrequests', element: withAdminGate(<HubAdminDocRequests />) },
   { path: '/hub/admin/invoices/:projectId', element: withOwnerGate(<HubAdminInvoiceBuilder />) },

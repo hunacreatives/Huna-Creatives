@@ -5,6 +5,7 @@ import { HubDocRequest, HubSignAssignment } from '@/lib/types';
 import { useAuth } from '@/contexts/AuthContext';
 import { useDemo } from '@/contexts/DemoContext';
 import { DEMO_DOC_REQUESTS, DEMO_SIGN_ASSIGNMENTS } from '@/lib/demoData';
+import HrLetters from './HrLetters';
 
 const DOC_TYPES = [
   'Certificate of Engagement',
@@ -226,6 +227,10 @@ export default function ContractorDocumentsPage() {
             </button>
           )}
         </div>
+
+        {!isDemo && hubUser?.id && (
+          <HrLetters userId={hubUser.id} fullName={hubUser.full_name} onToast={showToast} />
+        )}
 
         {/* Tabs */}
         <div className="flex gap-1 bg-gray-100 p-1 rounded-xl w-fit">
