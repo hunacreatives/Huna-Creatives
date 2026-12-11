@@ -86,8 +86,8 @@ async function sendNotification(letter_id: string, event: LetterEvent) {
     if (employee.email) {
       await sendEmail({
         from: `"${l.sender_name.replace(/["<>]/g, '')}" <${FROM_EMAIL}>`,
-        // hr@ isn't a mailbox. Replies go to whoever was copied, so the sender stays out of it.
-        reply_to: cc.length ? cc : ['contact@hunacreatives.com'],
+        // hr@ isn't a mailbox. Replies belong in Sentro; a direct email reply lands in contact@.
+        reply_to: 'contact@hunacreatives.com',
         to: employee.email,
         ...(cc.length ? { cc } : {}),
         ...(bcc.length ? { bcc } : {}),

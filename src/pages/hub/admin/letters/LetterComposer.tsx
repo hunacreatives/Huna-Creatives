@@ -1,9 +1,5 @@
 import { useEffect, useRef, useState, KeyboardEvent } from 'react';
-import { useEditor, EditorContent, useEditorState } from '@tiptap/react';
-import StarterKit from '@tiptap/starter-kit';
-import Placeholder from '@tiptap/extension-placeholder';
-import type { Editor } from '@tiptap/core';
-import { bodyToHtml, docToBody, looksLikeMarkdown } from '@/lib/emailBody';
+import LetterEditor from '@/pages/hub/components/LetterEditor';
 import { isEmail } from '@/lib/hrLetters';
 
 export interface Person { id: string; full_name: string; email: string; role: string }
@@ -95,40 +91,6 @@ function RecipientField({ label, hint, value, onChange, people }: {
   );
 }
 
-function Toolbar({ editor }: { editor: Editor }) {
-  const s = useEditorState({
-    editor,
-    selector: ({ editor }: { editor: Editor }) => ({
-      heading: editor.isActive('heading'),
-      bold: editor.isActive('bold'),
-      italic: editor.isActive('italic'),
-      bullet: editor.isActive('bulletList'),
-      ordered: editor.isActive('orderedList'),
-    }),
-  });
-  const tools: Array<{ icon: string; title: string; active?: boolean; run: () => void } | 'sep'> = [
-    { icon: 'ri-heading', title: 'Heading', active: s?.heading, run: () => editor.chain().focus().toggleHeading({ level: 2 }).run() },
-    { icon: 'ri-bold', title: 'Bold (⌘B)', active: s?.bold, run: () => editor.chain().focus().toggleBold().run() },
-    { icon: 'ri-italic', title: 'Italic (⌘I)', active: s?.italic, run: () => editor.chain().focus().toggleItalic().run() },
-    'sep',
-    { icon: 'ri-list-unordered', title: 'Bullet list', active: s?.bullet, run: () => editor.chain().focus().toggleBulletList().run() },
-    { icon: 'ri-list-ordered', title: 'Numbered list', active: s?.ordered, run: () => editor.chain().focus().toggleOrderedList().run() },
-    { icon: 'ri-separator', title: 'Divider', run: () => editor.chain().focus().setHorizontalRule().run() },
-  ];
-  return (
-    <div className="sticky top-0 z-10 flex flex-wrap items-center gap-0.5 px-3 py-1.5 border-b border-gray-100 bg-white">
-      {tools.map((t, i) => t === 'sep'
-        ? <div key={i} className="w-px h-4 bg-gray-200 mx-1" />
-        : (
-          <button key={t.title} type="button" title={t.title} onMouseDown={e => { e.preventDefault(); t.run(); }}
-            className={`w-8 h-8 flex items-center justify-center rounded-md text-[16px] cursor-pointer transition-colors ${t.active ? 'bg-gray-900 text-white' : 'text-gray-500 hover:text-gray-900 hover:bg-gray-100'}`}>
-            <i className={t.icon} />
-          </button>
-        ))}
-    </div>
-  );
-}
-
 export default function LetterComposer({ people, senderName, onClose, onSend }: {
   people: Person[];
   senderName: string;
@@ -149,32 +111,6 @@ export default function LetterComposer({ people, senderName, onClose, onSend }: 
   const [confirming, setConfirming] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
-  const editorRef = useRef<Editor | null>(null);
-
-  const editor = useEditor({
-    extensions: [
-      StarterKit.configure({
-        heading: { levels: [2] },
-        blockquote: false, code: false, codeBlock: false, strike: false, underline: false, link: false,
-      }),
-      Placeholder.configure({ placeholder: 'Write or paste the letter. Bold, headings and lists are kept.' }),
-    ],
-    content: bodyToHtml(d.body),
-    editorProps: {
-      // Markdown copied as plain text (ChatGPT, Claude, Notes) keeps its lists and headings.
-      handlePaste: (_view, event) => {
-        const data = event.clipboardData;
-        if (!data || data.types.includes('text/html')) return false;
-        const text = data.getData('text/plain');
-        if (!text || !looksLikeMarkdown(text)) return false;
-        editorRef.current?.chain().focus().insertContent(bodyToHtml(text)).run();
-        return true;
-      },
-    },
-    onUpdate: ({ editor }) => setD(prev => ({ ...prev, body: docToBody(editor.getJSON()) })),
-  });
-  useEffect(() => { editorRef.current = editor; }, [editor]);
-
   useEffect(() => { writeDraft(d); }, [d]);
 
   const recipient = people.find(p => p.id === d.contractor_id);
@@ -224,9 +160,9 @@ export default function LetterComposer({ people, senderName, onClose, onSend }: 
               className="w-full border-0 border-b border-gray-100 px-0 py-2 text-lg font-semibold text-gray-900 placeholder:text-gray-300 focus:ring-0 focus:outline-none" />
           </div>
 
-          {editor && <Toolbar editor={editor} />}
-          <div className="px-6 py-5">
-            <EditorContent editor={editor} className="email-canvas letter-canvas" />
+          <div className="px-5 py-5">
+            <LetterEditor value={d.body} onChange={v => set('body', v)} minHeight={380}
+              placeholder="Write or paste the letter. Bold, headings and lists are kept." />
           </div>
         </div>
 

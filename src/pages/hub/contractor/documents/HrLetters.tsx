@@ -2,7 +2,15 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import HrLetterDocument from '@/pages/hub/components/HrLetterDocument';
+import LetterEditor from '@/pages/hub/components/LetterEditor';
 import { fmtLetterDate, type HrLetter } from '@/lib/hrLetters';
+
+// A long reply shouldn't be lost to a closed tab: drafts are kept per letter.
+const draftKey = (id: string) => `huna-letter-reply:${id}`;
+const readReply = (id: string) => { try { return localStorage.getItem(draftKey(id)) ?? ''; } catch { return ''; } };
+const saveReply = (id: string, text: string) => {
+  try { if (text.trim()) localStorage.setItem(draftKey(id), text); else localStorage.removeItem(draftKey(id)); } catch { /* private mode */ }
+};
 
 // Letters from HR on the employee's Documents page: open ones on top until they
 // sign and reply. ?letter=<id> (from the email, bell or Slack) opens one directly.
@@ -23,7 +31,7 @@ export default function HrLetters({ userId, fullName, onToast }: { userId: strin
     setLetters((data as HrLetter[]) ?? []);
   };
   useEffect(() => { load(); }, [userId]);
-  useEffect(() => { setSignName(''); setReply(''); setError(''); }, [openId]);
+  useEffect(() => { setSignName(''); setReply(openId ? readReply(openId) : ''); setError(''); }, [openId]);
 
   const close = () => { params.delete('letter'); setParams(params); };
 
@@ -45,6 +53,7 @@ export default function HrLetters({ userId, fullName, onToast }: { userId: strin
     const { error } = await supabase.rpc('reply_to_hr_letter', { p_letter_id: open.id, p_response: reply.trim() });
     setBusy(false);
     if (error) { setError(error.message); return; }
+    saveReply(open.id, '');
     supabase.functions.invoke('notify-hr-letter', { body: { letter_id: open.id, event: 'reply' } }).catch(console.error);
     await load();
     onToast('Reply sent.');
@@ -94,7 +103,7 @@ export default function HrLetters({ userId, fullName, onToast }: { userId: strin
 
       {open && (
         <div className="fixed inset-0 z-50 bg-black/40 flex items-stretch sm:items-center justify-center sm:p-6" onClick={close}>
-          <div className="bg-white w-full sm:max-w-3xl sm:rounded-2xl shadow-xl flex flex-col max-h-full sm:max-h-[92vh]" onClick={e => e.stopPropagation()}>
+          <div className="bg-white w-full sm:max-w-4xl sm:rounded-2xl shadow-xl flex flex-col max-h-full sm:max-h-[94vh]" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
               <p className="text-sm font-medium text-gray-500">Letter from {open.sender_name}</p>
               <button onClick={close} className="w-8 h-8 flex items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 cursor-pointer" aria-label="Close"><i className="ri-close-line text-lg" /></button>
@@ -119,16 +128,27 @@ export default function HrLetters({ userId, fullName, onToast }: { userId: strin
               )}
 
               {canReply && (
-                <div className="mt-6 bg-gray-50 rounded-xl p-5">
-                  <p className="text-sm font-semibold text-gray-900">Your reply</p>
-                  <p className="text-xs text-gray-500 mt-1">
-                    {open.reply_by ? `Please reply by ${fmtLetterDate(open.reply_by)}. ` : ''}You can send one reply. It goes to the people on this letter.
-                  </p>
-                  <textarea value={reply} onChange={e => setReply(e.target.value)} rows={8} placeholder="Write your reply…"
-                    className="w-full mt-3 border border-gray-200 rounded-lg px-3 py-2.5 text-sm bg-white leading-relaxed" />
-                  <div className="flex justify-end mt-2">
-                    <button onClick={sendReply} disabled={busy || !reply.trim()} className="px-4 py-2 text-sm font-medium bg-[#FF6B35] text-white rounded-lg hover:bg-[#e55a24] disabled:opacity-40 cursor-pointer">
-                      {busy ? 'Sending…' : 'Send reply'}
+                <div className="mt-8">
+                  <div className="flex flex-wrap items-end justify-between gap-2 mb-3">
+                    <div>
+                      <p className="text-base font-semibold text-gray-900">Your reply</p>
+                      <p className="text-sm text-gray-500 mt-0.5">
+                        {open.reply_by ? `Please reply by ${fmtLetterDate(open.reply_by)}. ` : ''}It goes to the people on this letter. You can send one reply.
+                      </p>
+                    </div>
+                    <p className="text-xs text-gray-400">Draft saves as you type</p>
+                  </div>
+                  <LetterEditor
+                    key={open.id}
+                    value={reply}
+                    onChange={v => { setReply(v); saveReply(open.id, v); }}
+                    minHeight={300}
+                    placeholder="Write your reply. Use the toolbar for bold, headings and lists."
+                  />
+                  <div className="flex items-center justify-end gap-3 mt-4">
+                    <button onClick={sendReply} disabled={busy || !reply.trim()}
+                      className="flex items-center gap-2 px-6 py-3 text-[15px] font-semibold bg-[#FF6B35] text-white rounded-xl hover:bg-[#e55a24] disabled:opacity-40 disabled:cursor-default cursor-pointer">
+                      <i className="ri-send-plane-fill" /> {busy ? 'Sending…' : 'Send reply'}
                     </button>
                   </div>
                 </div>
