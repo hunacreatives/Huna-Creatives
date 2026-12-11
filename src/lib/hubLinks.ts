@@ -5,6 +5,11 @@
 export function adminTaskLinkFromContractorLink(link: string): string | null {
   try {
     const url = new URL(link, window.location.origin);
+    // Letter links (email, bell, push) open the letter on the admin Letters page.
+    const letter = url.searchParams.get('letter');
+    if (url.pathname.startsWith('/hub/contractor/documents') && letter) {
+      return `/hub/admin/letters?letter=${encodeURIComponent(letter)}`;
+    }
     if (!url.pathname.startsWith('/hub/contractor/projects')) return null;
     const workspace = url.searchParams.get('workspace');
     const task = url.searchParams.get('task');

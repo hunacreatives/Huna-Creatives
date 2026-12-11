@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import AdminLayout from '@/pages/hub/components/AdminLayout';
 import HrLetterDocument from '@/pages/hub/components/HrLetterDocument';
+import LetterResponse from '@/pages/hub/components/LetterResponse';
 import { useAuth } from '@/contexts/AuthContext';
 import { useDemo } from '@/contexts/DemoContext';
 import { supabase } from '@/lib/supabase';
@@ -167,6 +168,10 @@ export default function AdminLettersPage() {
             </div>
             <div className="flex-1 overflow-y-auto px-6 py-6">
               <HrLetterDocument letter={open} recipientName={recipientName(open)} bcc={bcc} />
+              {/* A letter addressed to an admin or HR person is signed and answered here. */}
+              {open.contractor_id === hubUser?.id && (
+                <LetterResponse letter={open} fullName={hubUser?.full_name ?? ''} onDone={async msg => { await load(); flash(msg); }} />
+              )}
             </div>
           </div>
         </div>
