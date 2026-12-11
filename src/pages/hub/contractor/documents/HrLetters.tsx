@@ -35,6 +35,14 @@ export default function HrLetters({ userId, fullName, onToast }: { userId: strin
 
   const close = () => { params.delete('letter'); setParams(params); };
 
+  // Escape closes the letter.
+  useEffect(() => {
+    if (!openId) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { params.delete('letter'); setParams(params); } };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [openId, params, setParams]);
+
   const sign = async () => {
     if (!open || !signName.trim()) return;
     setBusy(true); setError('');

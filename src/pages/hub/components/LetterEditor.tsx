@@ -39,7 +39,9 @@ function Toolbar({ editor }: { editor: Editor }) {
       {tools.map((t, i) => t === 'sep'
         ? <div key={i} className="w-px h-5 bg-gray-200 mx-1" />
         : (
-          <button key={t.title} type="button" title={t.title} disabled={t.disabled} onMouseDown={e => { e.preventDefault(); t.run(); }}
+          <button key={t.title} type="button" title={t.title} aria-label={t.title} aria-pressed={t.active ?? undefined} disabled={t.disabled}
+            onMouseDown={e => { e.preventDefault(); t.run(); }}
+            onClick={e => { if (e.detail === 0) t.run(); /* keyboard: Enter/Space */ }}
             className={`w-9 h-9 flex items-center justify-center rounded-lg text-[17px] cursor-pointer transition-colors disabled:opacity-30 disabled:cursor-default ${t.active ? 'bg-gray-900 text-white' : 'text-gray-500 hover:text-gray-900 hover:bg-gray-100'}`}>
             <i className={t.icon} />
           </button>
@@ -57,6 +59,8 @@ export default function LetterEditor({ value, onChange, placeholder, minHeight =
   autoFocus?: boolean;
 }) {
   const editorRef = useRef<Editor | null>(null);
+  // The markup this editor last produced, so outside changes (a restored draft) can be told apart.
+  const emitted = useRef(value);
   const editor = useEditor({
     extensions: [
       StarterKit.configure({
@@ -78,9 +82,20 @@ export default function LetterEditor({ value, onChange, placeholder, minHeight =
         return true;
       },
     },
-    onUpdate: ({ editor }) => onChange(docToBody(editor.getJSON())),
+    onUpdate: ({ editor }) => {
+      const markup = docToBody(editor.getJSON());
+      emitted.current = markup;
+      onChange(markup);
+    },
   });
   useEffect(() => { editorRef.current = editor; }, [editor]);
+
+  // Tiptap only reads `content` once; load values set from outside, e.g. a saved draft.
+  useEffect(() => {
+    if (!editor || value === emitted.current) return;
+    emitted.current = value;
+    editor.commands.setContent(bodyToHtml(value), { emitUpdate: false });
+  }, [editor, value]);
 
   return (
     <div className={bordered ? 'border border-gray-200 rounded-xl bg-white focus-within:border-gray-400 transition-colors' : ''}>

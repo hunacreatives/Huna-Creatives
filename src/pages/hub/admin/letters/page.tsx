@@ -36,14 +36,25 @@ export default function AdminLettersPage() {
     setLoading(false);
   };
 
-  useEffect(() => { load(); }, [isDemo]);
+  // Reload when a letter is opened, so a bell click shows the latest signature and reply.
+  useEffect(() => { load(); }, [isDemo, openId]);
 
   useEffect(() => {
     setBcc([]);
     if (!openId || isDemo) return;
+    let current = true; // ignore a slow answer for a letter that's no longer open
     supabase.from('hub_hr_letter_bcc').select('emails').eq('letter_id', openId).maybeSingle()
-      .then(({ data }) => setBcc(data?.emails ?? []));
+      .then(({ data }) => { if (current) setBcc(data?.emails ?? []); });
+    return () => { current = false; };
   }, [openId, isDemo]);
+
+  // Escape closes the open letter.
+  useEffect(() => {
+    if (!openId) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setParams({}); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [openId, setParams]);
 
   const flash = (msg: string) => { setToast(msg); setTimeout(() => setToast(''), 3500); };
 
@@ -62,7 +73,11 @@ export default function AdminLettersPage() {
 
     if (d.bcc.length) {
       const { error: bccError } = await supabase.from('hub_hr_letter_bcc').insert({ letter_id: data.id, emails: d.bcc });
-      if (bccError) console.error('BCC save failed:', bccError);
+      if (bccError) {
+        // Nothing has gone out yet: undo the letter rather than send it without its BCC.
+        await supabase.from('hub_hr_letters').delete().eq('id', data.id);
+        return `Couldn't save the BCC list, so nothing was sent. ${bccError.message}`;
+      }
     }
     const { error: fnError } = await supabase.functions.invoke('notify-hr-letter', { body: { letter_id: data.id, event: 'sent' } });
     const name = people.find(p => p.id === d.contractor_id)?.full_name ?? 'employee';
@@ -75,6 +90,17 @@ export default function AdminLettersPage() {
   };
 
   const recipientName = (l: HrLetter) => l.hub_users?.full_name ?? 'Employee';
+
+  // Removes it from Sentro for everyone. The email already sent can't be recalled.
+  const remove = async (l: HrLetter) => {
+    if (!window.confirm(`Delete "${l.subject}"?\n\nIt's removed from Sentro for you and ${recipientName(l)}, including any signature and reply. The email they already received can't be unsent.`)) return;
+    const { error } = await supabase.from('hub_hr_letters').delete().eq('id', l.id);
+    if (error) { flash(`Couldn't delete: ${error.message}`); return; }
+    logAudit({ actor_id: hubUser?.id, actor_name: hubUser?.full_name, action: 'delete', entity_type: 'hr_letter', entity_id: l.id, description: `Deleted letter "${l.subject}" to ${recipientName(l)}` });
+    if (openId === l.id) setParams({});
+    setLetters(prev => prev.filter(x => x.id !== l.id));
+    flash('Letter deleted.');
+  };
 
   return (
     <AdminLayout
@@ -105,8 +131,9 @@ export default function AdminLettersPage() {
               const st = LETTER_STATUS[letterStatus(l)];
               const late = replyOverdue(l);
               return (
-                <button key={l.id} onClick={() => setParams({ letter: l.id })}
-                  className="w-full text-left flex items-center gap-4 px-4 py-3.5 hover:bg-gray-50 cursor-pointer">
+                <div key={l.id} role="button" tabIndex={0} onClick={() => setParams({ letter: l.id })}
+                  onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setParams({ letter: l.id }); } }}
+                  className="group w-full text-left flex items-center gap-4 px-4 py-3.5 hover:bg-gray-50 cursor-pointer">
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-medium text-gray-900 truncate">{l.subject}</p>
                     <p className="text-xs text-gray-400 mt-0.5 truncate">
@@ -115,7 +142,11 @@ export default function AdminLettersPage() {
                   </div>
                   {late && <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-red-50 text-red-600 whitespace-nowrap">Reply overdue</span>}
                   <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full whitespace-nowrap ${st.cls}`}>{st.label}</span>
-                </button>
+                  <button onClick={e => { e.stopPropagation(); remove(l); }} title="Delete letter" aria-label="Delete letter"
+                    className="w-8 h-8 flex items-center justify-center rounded-lg text-gray-300 hover:text-red-600 hover:bg-red-50 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition cursor-pointer flex-shrink-0">
+                    <i className="ri-delete-bin-line" />
+                  </button>
+                </div>
               );
             })}
           </div>
@@ -127,7 +158,12 @@ export default function AdminLettersPage() {
           <div className="bg-white w-full sm:max-w-3xl sm:rounded-2xl shadow-xl flex flex-col max-h-full sm:max-h-[92vh]" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-gray-100">
               <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${LETTER_STATUS[letterStatus(open)].cls}`}>{LETTER_STATUS[letterStatus(open)].label}</span>
-              <button onClick={() => setParams({})} className="w-8 h-8 flex items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 cursor-pointer" aria-label="Close"><i className="ri-close-line text-lg" /></button>
+              <div className="flex items-center gap-1">
+                <button onClick={() => remove(open)} className="flex items-center gap-1.5 px-3 h-8 rounded-lg text-sm text-gray-500 hover:text-red-600 hover:bg-red-50 cursor-pointer">
+                  <i className="ri-delete-bin-line" /> Delete
+                </button>
+                <button onClick={() => setParams({})} className="w-8 h-8 flex items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 cursor-pointer" aria-label="Close"><i className="ri-close-line text-lg" /></button>
+              </div>
             </div>
             <div className="flex-1 overflow-y-auto px-6 py-6">
               <HrLetterDocument letter={open} recipientName={recipientName(open)} bcc={bcc} />

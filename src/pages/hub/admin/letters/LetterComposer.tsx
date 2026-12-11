@@ -24,25 +24,41 @@ function writeDraft(d: LetterDraft | null) {
   try { if (d) localStorage.setItem(DRAFT_KEY, JSON.stringify(d)); else localStorage.removeItem(DRAFT_KEY); } catch { /* private mode */ }
 }
 
+/** YYYY-MM-DD in local time (toISOString would use UTC and be a day off in Manila mornings). */
+const localDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
 /** Five calendar days out, the usual time given to reply in writing. */
 function defaultReplyBy(): string {
   const d = new Date();
   d.setDate(d.getDate() + 5);
-  return d.toISOString().slice(0, 10);
+  return localDate(d);
 }
 
+/** A saved draft's reply-by date that has already passed goes back to the default. */
+const freshReplyBy = (saved?: string) => (saved === '' ? '' : saved && saved >= localDate(new Date()) ? saved : defaultReplyBy());
+
 // Chips for CC / BCC: pick a teammate or type any address; Enter, comma or Tab adds it.
-function RecipientField({ label, hint, value, onChange, people }: {
+// Pasting several addresses adds them all; anything that isn't an address stays in
+// the box, marked red, and blocks sending (onPending) so nothing is silently dropped.
+function RecipientField({ label, hint, value, onChange, people, onPending }: {
   label: string; hint: string; value: string[]; onChange: (v: string[]) => void; people: Person[];
+  onPending: (hasUnadded: boolean) => void;
 }) {
-  const [text, setText] = useState('');
+  const [text, setTextState] = useState('');
   const [open, setOpen] = useState(false);
-  const add = (raw: string) => {
-    const email = raw.trim().replace(/[,;]$/, '').toLowerCase();
-    if (!email) return;
-    if (isEmail(email) && !value.includes(email)) onChange([...value, email]);
-    setText('');
+  const setText = (t: string) => { setTextState(t); onPending(!!t.trim()); };
+  const invalid = !!text.trim() && !isEmail(text.replace(/[,;]$/, ''));
+  // Adds every valid address in `raw`; returns what couldn't be added.
+  const addAll = (raw: string): string => {
+    const parts = raw.split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
+    const good = parts.filter(isEmail);
+    const bad = parts.filter(x => !isEmail(x));
+    const next = [...value];
+    for (const g of good) if (!next.includes(g)) next.push(g);
+    if (next.length !== value.length) onChange(next);
+    return bad.join(', ');
   };
+  const add = (raw: string) => setText(addAll(raw));
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     if (['Enter', ',', 'Tab', ';'].includes(e.key) && text.trim()) { e.preventDefault(); add(text); }
     if (e.key === 'Backspace' && !text && value.length) onChange(value.slice(0, -1));
@@ -56,7 +72,7 @@ function RecipientField({ label, hint, value, onChange, people }: {
     <div className="relative">
       <div className="flex items-start gap-3">
         <label className="w-12 pt-2 text-sm text-gray-400 flex-shrink-0">{label}</label>
-        <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1.5 border border-gray-200 rounded-lg px-2 py-1.5 focus-within:border-gray-400">
+        <div className={`flex-1 min-w-0 flex flex-wrap items-center gap-1.5 border rounded-lg px-2 py-1.5 ${invalid ? 'border-red-300 bg-red-50/40' : 'border-gray-200 focus-within:border-gray-400'}`}>
           {value.map(e => (
             <span key={e} className="inline-flex items-center gap-1 bg-gray-100 text-gray-700 text-xs rounded-md pl-2 pr-1 py-1">
               {nameFor(e) ? <><b className="font-medium">{nameFor(e)}</b><span className="text-gray-400">{e}</span></> : e}
@@ -70,7 +86,9 @@ function RecipientField({ label, hint, value, onChange, people }: {
             onChange={e => { setText(e.target.value); setOpen(true); }}
             onKeyDown={onKey}
             onFocus={() => setOpen(true)}
-            onBlur={() => { setTimeout(() => setOpen(false), 150); if (isEmail(text)) add(text); }}
+            onBlur={() => { setTimeout(() => setOpen(false), 150); if (text.trim()) add(text); }}
+            onPaste={e => { const t = e.clipboardData.getData('text'); if (/[\s,;]/.test(t.trim())) { e.preventDefault(); add(`${text} ${t}`); } }}
+            aria-invalid={invalid}
             placeholder={value.length ? '' : hint}
             className="flex-1 min-w-[140px] text-sm py-1 outline-none bg-transparent"
           />
@@ -98,6 +116,9 @@ export default function LetterComposer({ people, senderName, onClose, onSend }: 
   onSend: (d: LetterDraft) => Promise<string | null>;
 }) {
   const saved = useRef(readDraft()).current;
+  // Only save a draft once something was actually written or chosen.
+  const touched = useRef(false);
+  const [pending, setPending] = useState<{ cc: boolean; bcc: boolean }>({ cc: false, bcc: false });
   const [d, setD] = useState<LetterDraft>({
     contractor_id: saved?.contractor_id ?? '',
     subject: saved?.subject ?? '',
@@ -106,16 +127,17 @@ export default function LetterComposer({ people, senderName, onClose, onSend }: 
     bcc: saved?.bcc ?? [],
     sender_name: saved?.sender_name || senderName,
     signature_required: saved?.signature_required ?? true,
-    reply_by: saved?.reply_by ?? defaultReplyBy(),
+    reply_by: freshReplyBy(saved?.reply_by),
   });
   const [confirming, setConfirming] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => { writeDraft(d); }, [d]);
+  useEffect(() => { if (touched.current) writeDraft(d); }, [d]);
 
   const recipient = people.find(p => p.id === d.contractor_id);
-  const ready = !!recipient && d.subject.trim() && d.body.trim() && d.sender_name.trim();
-  const set = <K extends keyof LetterDraft>(k: K, v: LetterDraft[K]) => setD(prev => ({ ...prev, [k]: v }));
+  const unadded = pending.cc || pending.bcc;
+  const ready = !!recipient && d.subject.trim() && d.body.trim() && d.sender_name.trim() && !unadded;
+  const set = <K extends keyof LetterDraft>(k: K, v: LetterDraft[K]) => { touched.current = true; setD(prev => ({ ...prev, [k]: v })); };
 
   const send = async () => {
     setSending(true);
@@ -150,8 +172,8 @@ export default function LetterComposer({ people, senderName, onClose, onSend }: 
                 {people.filter(p => p.role !== 'owner').map(p => <option key={p.id} value={p.id}>{p.full_name}</option>)}
               </select>
             </div>
-            <RecipientField label="CC" hint="Shown on the letter. Replies go here." value={d.cc} onChange={v => set('cc', v)} people={people} />
-            <RecipientField label="BCC" hint={`Gets a copy. ${recipient ? recipient.full_name.split(' ')[0] : 'They'} won't see it.`} value={d.bcc} onChange={v => set('bcc', v)} people={people} />
+            <RecipientField label="CC" hint="Shown on the letter. Gets a copy, and the reply." value={d.cc} onChange={v => set('cc', v)} people={people} onPending={x => setPending(p => ({ ...p, cc: x }))} />
+            <RecipientField label="BCC" hint={`Gets a copy. ${recipient ? recipient.full_name.split(' ')[0] : 'They'} won't see it.`} value={d.bcc} onChange={v => set('bcc', v)} people={people} onPending={x => setPending(p => ({ ...p, bcc: x }))} />
             <div className="flex items-center gap-3">
               <label className="w-12 text-sm text-gray-400 flex-shrink-0">From</label>
               <input value={d.sender_name} onChange={e => set('sender_name', e.target.value)} className="flex-1 min-w-0 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
@@ -178,6 +200,7 @@ export default function LetterComposer({ people, senderName, onClose, onSend }: 
               {d.reply_by && <button type="button" onClick={() => set('reply_by', '')} className="text-xs text-gray-400 hover:text-gray-600 cursor-pointer">No deadline</button>}
             </label>
           </div>
+          {unadded && <p className="text-sm text-red-600">There's an address in CC or BCC that wasn't added. Press Enter to add it, or fix or clear it.</p>}
           {error && <p className="text-sm text-red-600">{error}</p>}
           {confirming ? (
             <div className="flex flex-wrap items-center justify-between gap-3 bg-amber-50 rounded-xl px-4 py-3">

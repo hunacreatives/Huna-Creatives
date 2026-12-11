@@ -33,7 +33,8 @@ export default function HubRouteGate({ allowedRoles, children }: HubRouteGatePro
   }
 
   if (!session || !effectiveRole) {
-    return <Navigate to="/hub/login" replace state={{ from: location.pathname }} />;
+    // Keep the query string so links like ?letter=<id> still open after signing in.
+    return <Navigate to="/hub/login" replace state={{ from: location.pathname + location.search }} />;
   }
 
   if (!allowedRoles.includes(effectiveRole as UserRole)) {

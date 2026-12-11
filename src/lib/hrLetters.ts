@@ -19,19 +19,21 @@ export interface HrLetter {
   hub_users?: { full_name: string; email: string; avatar_url?: string | null } | null;
 }
 
-export type LetterStatus = 'awaiting_signature' | 'awaiting_reply' | 'replied' | 'signed';
+export type LetterStatus = 'awaiting_signature' | 'awaiting_reply' | 'replied' | 'signed' | 'sent';
 
 export function letterStatus(l: HrLetter): LetterStatus {
   if (l.responded_at) return 'replied';
   if (l.signature_required && !l.signed_at) return 'awaiting_signature';
-  return l.reply_by ? 'awaiting_reply' : 'signed';
+  if (l.reply_by) return 'awaiting_reply';
+  return l.signature_required ? 'signed' : 'sent';
 }
 
 export const LETTER_STATUS: Record<LetterStatus, { label: string; cls: string }> = {
   awaiting_signature: { label: 'Awaiting signature', cls: 'bg-amber-50 text-amber-700' },
-  awaiting_reply: { label: 'Signed · awaiting reply', cls: 'bg-sky-50 text-sky-700' },
+  awaiting_reply: { label: 'Awaiting reply', cls: 'bg-sky-50 text-sky-700' },
   replied: { label: 'Replied', cls: 'bg-emerald-50 text-emerald-700' },
   signed: { label: 'Signed', cls: 'bg-emerald-50 text-emerald-700' },
+  sent: { label: 'Sent', cls: 'bg-gray-100 text-gray-600' },
 };
 
 /** "2026-12-15" or an ISO timestamp → "Tue, Dec 15, 2026" */

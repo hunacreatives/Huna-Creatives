@@ -32,19 +32,30 @@ export function parseEmailBody(text: string): EmailBlock[] {
   for (const raw of String(text ?? '').replace(/\r\n?/g, '\n').split('\n')) {
     const line = raw.trim();
     if (!line) { open = -1; blanks++; continue; }
-    if (blocks.length) for (let i = 1; i < blanks; i++) blocks.push({ type: 'empty' });
-    blanks = 0;
 
     const heading = line.match(/^#{1,6}\s+(.*)$/);
-    const listItem = line.match(/^(?:([-*•])|\d+[.)])\s+(.*)$/);
+    const listItem = line.match(/^(?:([-*•])|(\d+)[.)])\s+(.*)$/);
+
+    // "2. …" after a blank line continues the numbered list above it, as in
+    // markdown pasted from ChatGPT or Claude, instead of restarting at 1.
+    const prev = blocks[blocks.length - 1];
+    if (listItem && listItem[2] && blanks > 0 && prev?.type === 'ol' && Number(listItem[2]) === prev.items.length + 1) {
+      prev.items.push(listItem[3]);
+      open = blocks.length - 1;
+      blanks = 0;
+      continue;
+    }
+
+    if (blocks.length) for (let i = 1; i < blanks; i++) blocks.push({ type: 'empty' });
+    blanks = 0;
     const last = open >= 0 ? blocks[open] : null;
 
     if (/^(-{3,}|\*{3,}|_{3,})$/.test(line)) { blocks.push({ type: 'hr' }); open = -1; }
     else if (heading) { blocks.push({ type: 'h', text: heading[1] }); open = -1; }
     else if (listItem) {
       const kind = listItem[1] ? 'ul' : 'ol';
-      if (last && (last.type === 'ul' || last.type === 'ol') && last.type === kind) last.items.push(listItem[2]);
-      else { blocks.push({ type: kind, items: [listItem[2]] }); open = blocks.length - 1; }
+      if (last && (last.type === 'ul' || last.type === 'ol') && last.type === kind) last.items.push(listItem[3]);
+      else { blocks.push({ type: kind, items: [listItem[3]] }); open = blocks.length - 1; }
     } else if (last && last.type === 'p') last.lines.push(line);
     else { blocks.push({ type: 'p', lines: [line] }); open = blocks.length - 1; }
   }

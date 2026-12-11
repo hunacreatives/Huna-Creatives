@@ -1,5 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { ADMIN_LETTER_URL, fmtDay, type Letter, letterEmail, letterUpdateEmail } from './email.ts';
+import { ADMIN_LETTER_URL, fmtDay, LETTER_URL, type Letter, letterCopyEmail, letterEmail, letterUpdateEmail } from './email.ts';
 import { hasPush } from '../_shared/push.ts';
 
 // sent   → the employee gets the letter by email (with CC/BCC) + bell + Slack/push
@@ -13,7 +13,6 @@ const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const FROM_EMAIL = 'hr@hunacreatives.com';
 const ABIGAIL_SLACK_ID = 'U091BL9PQ77';
-const HUB_URL = 'https://www.hunacreatives.com/hub/login';
 
 type LetterEvent = 'sent' | 'signed' | 'reply';
 
@@ -24,6 +23,9 @@ const cors = {
 };
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Slack mrkdwn: escape the three control characters in user-written text.
+const slackText = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
 const cleanEmails = (list: unknown): string[] =>
   Array.isArray(list) ? [...new Set(list.map((e) => String(e).trim().toLowerCase()).filter((e) => EMAIL_RE.test(e)))] : [];
 
@@ -77,22 +79,36 @@ async function sendNotification(letter_id: string, event: LetterEvent) {
     .single();
   if (!employee) return;
 
-  const cc = cleanEmails(l.cc);
+  const own = String(employee.email ?? '').trim().toLowerCase();
+  const cc = cleanEmails(l.cc).filter((e) => e !== own);
+  const fromName = `"${l.sender_name.replace(/["<>]/g, '')}" <${FROM_EMAIL}>`;
 
   if (event === 'sent') {
     const { data: bccRow } = await supabase.from('hub_hr_letter_bcc').select('emails').eq('letter_id', l.id).maybeSingle();
-    const bcc = cleanEmails(bccRow?.emails).filter((e) => !cc.includes(e));
+    const bcc = cleanEmails(bccRow?.emails).filter((e) => !cc.includes(e) && e !== own);
 
-    if (employee.email) {
+    // The employee gets the notice on its own; it only links to Sentro.
+    if (own) {
       await sendEmail({
-        from: `"${l.sender_name.replace(/["<>]/g, '')}" <${FROM_EMAIL}>`,
+        from: fromName,
         // hr@ isn't a mailbox. Replies belong in Sentro; a direct email reply lands in contact@.
         reply_to: 'contact@hunacreatives.com',
-        to: employee.email,
-        ...(cc.length ? { cc } : {}),
-        ...(bcc.length ? { bcc } : {}),
+        to: own,
         subject: l.subject,
-        html: letterEmail(l),
+        html: letterEmail(l, employee.full_name.split(' ')[0]),
+      });
+    }
+
+    // CC and BCC get their own copy with the full letter, which the notice doesn't carry.
+    // CC'd people see each other; BCC addresses stay hidden from everyone.
+    if (cc.length || bcc.length) {
+      await sendEmail({
+        from: fromName,
+        reply_to: 'contact@hunacreatives.com',
+        to: cc.length ? cc : 'contact@hunacreatives.com',
+        ...(bcc.length ? { bcc } : {}),
+        subject: `Copy: ${l.subject}`,
+        html: letterCopyEmail(l, employee.full_name),
       });
     }
 
@@ -107,16 +123,26 @@ async function sendNotification(letter_id: string, event: LetterEvent) {
 
     if (SLACK_BOT_TOKEN && employee.slack_id && !(await hasPush(l.contractor_id))) {
       try {
-        await slackDm(employee.slack_id, `*You have a letter from ${l.sender_name}*: ${l.subject}. Read and ${l.signature_required ? 'sign it' : 'reply to it'} in Sentro under Documents.${due ? ` Please reply by *${fmtDay(l.reply_by!)}*.` : ''} It's also in your email.`);
+        await slackDm(employee.slack_id, `*You have a letter from ${slackText(l.sender_name)}*: ${slackText(l.subject)}. Read and ${l.signature_required ? 'sign it' : 'reply to it'} in Sentro under Documents.${due ? ` Please reply by *${fmtDay(l.reply_by!)}*.` : ''}`);
       } catch (err) {
         console.error('Slack DM failed (letter sent):', err);
       }
     }
-    await sendPush(l.contractor_id, `Letter: ${l.subject}`, bellBody, HUB_URL);
+    await sendPush(l.contractor_id, `Letter: ${l.subject}`, bellBody, LETTER_URL(l.id));
     return;
   }
 
-  // signed / reply → the people copied on the letter, or the sender if nobody was.
+  // signed / reply: only once it really happened, and only once per letter.
+  // The employee can call this function directly, so don't trust the event alone.
+  if (event === 'signed' && !l.signed_at) return;
+  if (event === 'reply' && !(l as Letter & { responded_at: string | null }).responded_at) return;
+  const title = event === 'signed' ? 'Letter signed' : 'Letter reply received';
+  const adminLink = `/hub/admin/letters?letter=${l.id}`;
+  const { data: already } = await supabase.from('hub_notifications').select('id')
+    .eq('type', 'hr_letter').eq('link', adminLink).eq('title', title).limit(1);
+  if (already?.length) return;
+
+  // → the people copied on the letter, or the sender if nobody was.
   let notify = cc;
   if (!notify.length && l.issued_by) {
     const { data: issuer } = await supabase.from('hub_users').select('email').eq('id', l.issued_by).single();
@@ -134,18 +160,17 @@ async function sendNotification(letter_id: string, event: LetterEvent) {
 
   const verb = event === 'signed' ? 'signed' : 'replied to';
   try {
-    await slackDm(ABIGAIL_SLACK_ID, `✍️ *${employee.full_name}* ${verb} the letter *${l.subject}*. ${ADMIN_LETTER_URL(l.id)}`);
+    await slackDm(ABIGAIL_SLACK_ID, `✍️ *${slackText(employee.full_name)}* ${verb} the letter *${slackText(l.subject)}*. ${ADMIN_LETTER_URL(l.id)}`);
   } catch (err) {
     console.error('Slack DM failed (letter update):', err);
   }
 
   // HR and admins, not the owner: the owner hears through the CC email if copied.
   const { data: staff } = await supabase.from('hub_users').select('id').in('role', ['admin', 'hr']).eq('status', 'active');
-  const title = event === 'signed' ? 'Letter signed' : 'Letter reply received';
   const body = `${employee.full_name} ${verb} "${l.subject}".`;
   if (staff?.length) {
     const { error } = await supabase.from('hub_notifications').insert(staff.map((s: { id: string }) => ({
-      user_id: s.id, type: 'hr_letter', title, body, link: `/hub/admin/letters?letter=${l.id}`, read: false,
+      user_id: s.id, type: 'hr_letter', title, body, link: adminLink, read: false,
     })));
     if (error) console.error('Bell notification failed:', error);
     await Promise.all(staff.map((s: { id: string }) => sendPush(s.id, title, body, ADMIN_LETTER_URL(l.id))));

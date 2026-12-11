@@ -30,25 +30,51 @@ export interface Letter {
 // Letters run long, so they're set a size down from the usual email body (15px / 17px).
 const smaller = (html: string) => html.replace(/font-size:15px/g, 'font-size:14px').replace(/font-size:17px/g, 'font-size:15px');
 
-/** The letter in full, so the employee has it in their inbox as well as in Sentro. */
-export function letterEmail(l: Letter): string {
-  const ask = l.signature_required
-    ? `Please open this letter in Sentro and sign it to confirm you've received it. Signing confirms receipt; it doesn't mean you agree with everything in it.`
-    : `This letter is saved in Sentro under Documents.`;
-  const reply = l.reply_by
-    ? ` Send your written reply in Sentro by <strong>${esc(fmtDay(l.reply_by))}</strong>.`
-    : ' You can reply to it in writing in Sentro.';
+/**
+ * The notice, not the letter: like a contract waiting for a signature, the
+ * email says who it's from and links to Sentro, where the letter is read in
+ * full, signed and answered. Keeps the content in one place.
+ */
+export function letterEmail(l: Letter, firstName: string): string {
+  const action = l.signature_required ? 'read it, sign it to confirm you received it, and send your reply' : 'read it and send your reply';
   return hunaEmail({
     title: l.subject,
-    preheader: `A letter from ${l.sender_name}`,
+    preheader: `${l.sender_name} sent you a letter${l.signature_required ? ' to sign' : ''}.`,
+    heading: l.signature_required ? 'You have a letter to sign' : 'You have a letter',
+    body: [
+      p(`Hi ${esc(firstName)}, ${esc(l.sender_name)} sent you a letter. Open it in Sentro to ${action}.`),
+      details([
+        ['Subject', `<strong>${esc(l.subject)}</strong>`],
+        ['From', `${esc(l.sender_name)}, Huna Creatives`],
+        ['Reply by', l.reply_by ? `<strong>${esc(fmtDay(l.reply_by))}</strong>` : false],
+      ]),
+      l.signature_required
+        ? p('Signing confirms you received and read it. It doesn&rsquo;t mean you agree with everything in it.', { small: true, muted: true })
+        : '',
+    ].join(''),
+    buttons: [{ label: l.signature_required ? 'Read and sign the letter →' : 'Read the letter →', url: LETTER_URL(l.id) }],
+    note: 'The letter is saved in Sentro under Documents.',
+  });
+}
+
+/** CC and BCC: the full letter, since the employee's notice only links to Sentro. */
+export function letterCopyEmail(l: Letter, employeeName: string): string {
+  return hunaEmail({
+    title: `Copy: ${l.subject}`,
+    preheader: `${l.sender_name} sent this letter to ${employeeName}.`,
     align: 'left',
     body: [
+      p(`${esc(l.sender_name)} sent this letter to <strong>${esc(employeeName)}</strong>. You're copied for your records.`, { small: true, muted: true }),
+      details([
+        ['To', esc(employeeName)],
+        ['Signature', l.signature_required ? 'Requested in Sentro' : 'Not requested'],
+        ['Reply by', l.reply_by ? esc(fmtDay(l.reply_by)) : false],
+      ]),
+      `<p style="margin:8px 0 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;font-size:16px;font-weight:700;color:#140f0b">${esc(l.subject)}</p>`,
       smaller(renderLetter(l.body)),
-      `<div style="margin:28px 0 0;padding-top:20px;border-top:1px solid #ebe1d6"></div>`,
-      p(`${ask}${reply}`, { small: true }),
     ].join(''),
-    buttons: [{ label: l.signature_required ? 'Sign and reply in Sentro' : 'Reply in Sentro', url: LETTER_URL(l.id) }],
-    note: 'This letter is also saved in Sentro under Documents.',
+    buttons: [{ label: 'View in Sentro →', url: ADMIN_LETTER_URL(l.id) }],
+    note: 'The letter is saved in Sentro under Letters.',
   });
 }
 
@@ -69,7 +95,7 @@ export function letterUpdateEmail(l: Letter, employeeName: string, event: 'signe
       ]),
       !signed && l.response ? label('Their reply') + `<div style="margin:0 0 20px;padding:18px 22px;background:${PANEL};border-radius:10px">${smaller(renderLetter(l.response))}</div>` : '',
     ].join(''),
-    buttons: [{ label: 'Open in Sentro', url: ADMIN_LETTER_URL(l.id) }],
-    note: `You're getting this because you were copied on this letter.`,
+    buttons: [{ label: signed ? 'View the signed letter →' : 'Read the full reply →', url: ADMIN_LETTER_URL(l.id) }],
+    note: `You're getting this because you were copied on this letter or sent it.`,
   });
 }
