@@ -9,6 +9,7 @@ import { useHubAuth as useAuth } from '@/hooks/useHubAuth';
 import { useDemo } from '@/contexts/DemoContext';
 import { HubUser, HubAnnouncement, HubRequest, HubTimeOff } from '@/lib/types';
 import { getSetting } from '@/lib/settings';
+import { projectProfit, countsTowardProfit } from '@/lib/projectFinance';
 import { getPeriods, localToday } from '@/lib/formatUtils';
 import { DEMO_ATTENDANCE, DEMO_ANNOUNCEMENTS, DEMO_REQUESTS, DEMO_TIME_OFF, DEMO_INVOICES, DEMO_DASHBOARD } from '@/lib/demoData';
 import { mergeLiveAttendanceIntoDailyHours, fetchPayrollTotal } from '@/lib/payrollUtils';
@@ -129,6 +130,7 @@ export default function AdminDashboardPage() {
   const [totalPayroll, setTotalPayroll] = useState(0);
   const [totalHours, setTotalHours] = useState(_cache?.totalHours ?? 0);
   const [totalNetProfit, setTotalNetProfit] = useState(_cache?.totalNetProfit ?? 0);
+  const [profitProjects, setProfitProjects] = useState<number>(_cache?.profitProjects ?? 0);
   const [totalContractValue, setTotalContractValue] = useState(_cache?.totalContractValue ?? 0);
   const [totalCollected, setTotalCollected] = useState(_cache?.totalCollected ?? 0);
   const [outstandingByProject, setOutstandingByProject] = useState<{ id: number; project_name: string; client_name: string; contract_price: number; collected: number; outstanding: number }[]>(_cache?.outstandingByProject ?? []);
@@ -215,7 +217,7 @@ export default function AdminDashboardPage() {
         supabase.from('hub_time_off').select('*, hub_users(full_name, avatar_url)').eq('status', 'pending').order('created_at', { ascending: false }),
         supabase.from('hub_users').select('id, full_name, avatar_url, payment_type, hourly_rate, monthly_rate, currency, birthday, start_date, work_days').eq('status', 'active').in('role', ['contractor', 'admin']),
         supabase.from('hub_daily_hours').select('user_id, hours_capped, hours_raw, overtime_hours, date, is_manual').gte('date', cutoffStart).lte('date', cutoffEnd),
-        supabase.from('hub_projects').select('id, project_name, client_name, contract_price, status, deadline, project_type, monthly_rate, monthly_rate_currency, hub_project_costs(amount), hub_project_payments(amount)'),
+        supabase.from('hub_projects').select('id, project_name, client_name, contract_price, status, deadline, project_type, monthly_rate, monthly_rate_currency, hub_project_costs(amount), hub_project_payments(amount), hub_project_contractors(percentage, payout_type, fixed_amount, exclude_from_payout, hub_project_contractor_payouts(amount))'),
         supabase.from('hub_clients').select('contract_value, contract_currency, status'),
         getSetting('usd_rate', '56'),
         supabase.from('hub_invoice_log').select('id, invoice_number, client_name, project_name, project_id, balance, settled, sent_at, source').order('id', { ascending: false }),
@@ -249,6 +251,7 @@ export default function AdminDashboardPage() {
 
       // Net profit across all projects
       let netProfitTotal = 0;
+      let profitProjectCount = 0;
       let contractValueTotal = 0;
       let collectedTotal = 0;
       let activeCount = 0;
@@ -258,9 +261,10 @@ export default function AdminDashboardPage() {
       const todayStr = today.toISOString().slice(0, 10);
       const projectOutstanding: { id: number; project_name: string; client_name: string; contract_price: number; collected: number; outstanding: number }[] = [];
       for (const p of (projectsResult.data as any[]) || []) {
-        const costs = ((p.hub_project_costs as any[]) || []).reduce((s: number, c: any) => s + c.amount, 0);
         const collected = ((p.hub_project_payments as any[]) || []).reduce((s: number, x: any) => s + x.amount, 0);
-        netProfitTotal += p.contract_price - costs;
+        // Same rule as the projects page: earned − costs − employee share;
+        // cancelled and internal projects don't count.
+        if (countsTowardProfit(p)) { netProfitTotal += projectProfit(p).net; profitProjectCount++; }
         if (p.project_type === 'client') {
           contractValueTotal += p.contract_price ?? 0;
           collectedTotal += collected;
@@ -280,6 +284,7 @@ export default function AdminDashboardPage() {
         if (p.project_type === 'internal') internalCount++;
       }
       setTotalNetProfit(netProfitTotal);
+      setProfitProjects(profitProjectCount);
       setTotalContractValue(contractValueTotal);
       setTotalCollected(collectedTotal);
       setActiveProjectCount(activeCount);
@@ -343,6 +348,7 @@ export default function AdminDashboardPage() {
           totalPayroll: 0, // never cache payroll — always fetch fresh to stay in sync with payroll page
           totalHours: parseFloat(hrs.toFixed(1)),
           totalNetProfit: netProfitTotal,
+          profitProjects: profitProjectCount,
           totalContractValue: contractValueTotal,
           totalCollected: collectedTotal,
           outstandingByProject: projectOutstanding,
@@ -819,7 +825,7 @@ export default function AdminDashboardPage() {
                         <p className="text-white/70 text-xs font-medium tracking-wide uppercase">Projects Net Profit</p>
                       </div>
                       <p className="text-2xl font-bold text-white tracking-wider">₱{totalNetProfit.toLocaleString('en-PH', { minimumFractionDigits: 2 })}</p>
-                      <p className="text-white/60 text-xs mt-0.5">After costs · {activeProjectCount} active project{activeProjectCount !== 1 ? 's' : ''}</p>
+                      <p className="text-white/60 text-xs mt-0.5">After costs and team share · {profitProjects} project{profitProjects !== 1 ? 's' : ''}</p>
                       <button
                         type="button"
                         onClick={() => setShowOutstandingModal(true)}
