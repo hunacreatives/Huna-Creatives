@@ -43,7 +43,7 @@ const cors = {
   'Content-Type': 'application/json',
 };
 
-async function sendNotification(batch_id: string, type: 'fund_request' | 'fund_approved') {
+async function sendNotification(batch_id: string, type: 'fund_request' | 'fund_approved', callerId: string) {
   console.log('sendNotification started for batch:', batch_id, 'type:', type);
   const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
 
@@ -56,7 +56,7 @@ async function sendNotification(batch_id: string, type: 'fund_request' | 'fund_a
   if (error || !batch) { console.error('batch not found:', error); return; }
 
   const total = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(batch.total_amount);
-  const payrollUrl = 'https://www.hunacreatives.com/hub/login';
+  const payrollUrl = PAYROLL_URL;
 
   let to: string;
   let subject: string;
@@ -86,7 +86,7 @@ async function sendNotification(batch_id: string, type: 'fund_request' | 'fund_a
     to = ADMIN_EMAIL;
     subject = `Funds Approved — ${batch.period_label} | ${total}`;
     heading = 'Fund Transfer Approved';
-    subheading = 'Proceed with contractor payments';
+    subheading = 'Proceed with employee payments';
     bodyText = `<strong>${approvedBy}</strong> has approved the fund transfer for payroll period <strong>${batch.period_label}</strong>. You can now proceed to mark contractors as paid.`;
     ctaLabel = 'Go to Payroll →';
   }
@@ -157,26 +157,28 @@ async function sendNotification(batch_id: string, type: 'fund_request' | 'fund_a
   // Slack DM to owner for fund_request
   if (type === 'fund_request' && SLACK_BOT_TOKEN) {
     try {
-      const { data: owner } = await supabase.from('hub_users').select('id, slack_id').eq('role', 'owner').single();
+      const { data: owners } = await supabase.from('hub_users').select('id, slack_id').eq('role', 'owner').eq('status', 'active');
+      for (const owner of owners ?? []) {
+      if (owner.id === callerId) continue;
       if (owner?.slack_id) {
         const totalFmt = '₱' + (batch.total_amount as number).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         const contractorCount = batch.contractor_count;
         await slackDm(
           owner.slack_id,
-          `💰 *Fund transfer needed*\nHR has approved payroll for *${contractorCount} contractor${contractorCount !== 1 ? 's' : ''} · ${totalFmt}* (${batch.period_label}).\nReview and confirm the transfer when ready.\n<${PAYROLL_URL}|Open Payroll →>`,
+          `💰 *Fund transfer needed*\nHR has approved payroll for *${contractorCount} employee${contractorCount !== 1 ? 's' : ''} · ${totalFmt}* (${batch.period_label}).\nReview and confirm the transfer when ready.\n<${PAYROLL_URL}|Open Payroll →>`,
         );
       }
-      if (owner?.id) {
-        await sendPush(owner.id, 'Fund Transfer Needed', `HR has approved payroll for ${batch.period_label} (${total}). Review and confirm the transfer.`, PAYROLL_URL);
+      await sendPush(owner.id, 'Fund Transfer Needed', `HR has approved payroll for ${batch.period_label} (${total}). Review and confirm the transfer.`, PAYROLL_URL);
       }
     } catch (_) { /* non-fatal */ }
   }
 
   if (type === 'fund_approved') {
     try {
-      const { data: admin } = await supabase.from('hub_users').select('id').eq('role', 'admin').eq('status', 'active').single();
-      if (admin?.id) {
-        await sendPush(admin.id, 'Funds Approved', `The fund transfer for ${batch.period_label} (${total}) has been approved. Proceed with contractor payments.`, PAYROLL_URL);
+      const { data: admins } = await supabase.from('hub_users').select('id').in('role', ['admin', 'hr']).eq('status', 'active');
+      for (const admin of admins ?? []) {
+        if (admin.id === callerId) continue;
+        await sendPush(admin.id, 'Funds Approved', `The fund transfer for ${batch.period_label} (${total}) has been approved. Proceed with employee payments.`, PAYROLL_URL);
       }
     } catch (_) { /* non-fatal */ }
   }
@@ -185,18 +187,42 @@ async function sendNotification(batch_id: string, type: 'fund_request' | 'fund_a
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   // Admin-only: called from hub admin pages with the signed-in admin's session.
-  try { await requireAdmin(req, adminClient()); }
+  let caller;
+  try { caller = await requireAdmin(req, adminClient()); }
   catch (e) { const r = authErrorResponse(e, cors); if (r) return r; throw e; }
 
   try {
-    const { batch_id, type } = await req.json();
+    const body = await req.json();
+    const { batch_id, type } = body;
+
+    // A transfer was cancelled (the batch row is already gone, so the details
+    // come with the request). Tell the other side: owners if HR cancelled,
+    // admins if the owner cancelled an approved one.
+    if (type === 'fund_cancelled') {
+      const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
+      const { data: me } = await supabase.from('hub_users').select('full_name').eq('id', caller.id).maybeSingle();
+      const total = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(Number(body.total_amount) || 0);
+      const reason = String(body.reason ?? '').slice(0, 200);
+      const msg = `${me?.full_name ?? 'Someone'} cancelled the ${total} transfer for ${String(body.period_label ?? '').slice(0, 60)}${reason ? `: ${reason}` : '.'}`;
+      const roles = caller.role === 'owner' ? ['admin', 'hr'] : ['owner'];
+      const { data: people } = await supabase.from('hub_users').select('id').in('role', roles).eq('status', 'active');
+      await Promise.all((people ?? []).filter((p: any) => p.id !== caller.id)
+        .map((p: any) => sendPush(p.id, 'Fund transfer cancelled', msg, PAYROLL_URL)));
+      return new Response(JSON.stringify({ ok: true }), { headers: cors });
+    }
+
     if (!batch_id) return new Response(JSON.stringify({ error: 'batch_id required' }), { status: 400, headers: cors });
 
     const notifType = type === 'fund_approved' ? 'fund_approved' : 'fund_request';
+    // The owner requesting a transfer themselves doesn't need to be asked to approve it.
+    if (notifType === 'fund_request' && caller.role === 'owner') {
+      return new Response(JSON.stringify({ ok: true, skipped: 'requested by owner' }), { headers: cors });
+    }
+    const callerId = caller.id;
     // @ts-ignore
     EdgeRuntime.waitUntil((async () => {
       try {
-        await sendNotification(String(batch_id), notifType);
+        await sendNotification(String(batch_id), notifType, callerId);
       } catch (error) {
         console.error('notify-owner background task failed', { batch_id, type: notifType, error });
       }

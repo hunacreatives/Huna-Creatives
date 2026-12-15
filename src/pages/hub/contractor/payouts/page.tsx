@@ -373,7 +373,7 @@ export default function ContractorPayoutsPage() {
           .order('date', { ascending: true }),
         supabase
           .from('hub_payouts')
-          .select('id, status, final_payout, payment_date, approved_hours, hourly_rate, base_pay, overtime_pay, bonus, incentives, reimbursements, deductions, advances, penalties, adjustments')
+          .select('id, status, final_payout, payment_date, approved_hours, hourly_rate, base_pay, overtime_pay, bonus, incentives, reimbursements, deductions, advances, penalties, adjustments, hr_note')
           .eq('contractor_id', hubUser.id)
           .eq('cutoff_start', selectedPeriod.start)
           .maybeSingle(),
@@ -972,6 +972,12 @@ export default function ContractorPayoutsPage() {
               </div>
             ) : (
               <div className="space-y-3">
+                {existingPayout?.status === 'pending' && existingPayout?.hr_note && (
+                  <div className="flex items-start gap-2 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2.5">
+                    <i className="ri-arrow-go-back-line text-amber-500 text-sm mt-0.5"></i>
+                    <p className="text-xs text-amber-800"><strong>Sent back by HR:</strong> {existingPayout.hr_note}</p>
+                  </div>
+                )}
                 <button
                   onClick={handleSubmit}
                   disabled={submitting || !canSubmitPeriod}

@@ -7,6 +7,7 @@ import { useHubAuth as useAuth } from '@/hooks/useHubAuth';
 import { useDemo } from '@/contexts/DemoContext';
 import { FULL_MONTHS, getPeriods, fmtCurrency as fmt, getNextPayrollCutoff, localToday } from '@/lib/formatUtils';
 import { logAudit } from '@/lib/audit';
+import { createHubNotifications } from '@/lib/hubNotifications';
 import { NOTICE_DECISIONS } from '@/lib/noticeToExplain';
 import { getSetting, setSetting } from '@/lib/settings';
 import { DEMO_PAYOUTS, DEMO_CONTRACTORS } from '@/lib/demoData';
@@ -287,6 +288,15 @@ export default function AdminPayrollPage() {
   };
 
   const saveEditRow = async (contractorId: string) => {
+    // A payslip in a fund transfer (or already paid) is locked: the owner
+    // approved that total. Cancel the transfer or undo the payment first.
+    const locked = payoutsMap[contractorId];
+    if (locked?.status === 'paid' || locked?.batch_id) {
+      alert(locked.status === 'paid'
+        ? 'This payslip is already paid. Undo the payment first if it needs to change.'
+        : 'This payslip is in a fund transfer. Cancel that transfer first, then edit it.');
+      return;
+    }
     setEditSaving(true);
 
     // Auto-flush any unsaved adj item in the input fields
@@ -476,6 +486,8 @@ export default function AdminPayrollPage() {
       final_payout: finalPay,
       overtime_pay: computedOTPay,
       adjustments: finalAdjItems,
+      // HR's base-pay edit, kept on the row so approving after a reload uses it.
+      base_pay_override: isNaN(p) ? null : p,
     };
     if (existing) {
       const { error } = await supabase.from('hub_payouts')
@@ -519,7 +531,7 @@ export default function AdminPayrollPage() {
     const [payoutsRes, batchRes] = await Promise.all([
       supabase
         .from('hub_payouts')
-        .select('id, contractor_id, status, final_payout, payment_date, batch_id, adjustments, payslip_sent_at, overtime_pay, cutoff_start')
+        .select('id, contractor_id, status, final_payout, payment_date, batch_id, adjustments, payslip_sent_at, overtime_pay, cutoff_start, base_pay_override, hr_note, submitted_at')
         // Exact-period rows always show; overlapping rows from old (pre-unification) cutoffs only
         // show while still unpaid/actionable, so already-settled one-off rows stop bleeding into
         // later periods once they're done.
@@ -580,7 +592,8 @@ export default function AdminPayrollPage() {
     setWorkflowLoading(true);
     const row = rows.find(r => r.contractor.id === contractorId);
     const override = rowOverrides[contractorId];
-    const basePay = override?.pay !== undefined ? override.pay : computedPay;
+    const savedBase = payoutsMap[contractorId]?.base_pay_override;
+    const basePay = override?.pay !== undefined ? override.pay : (savedBase != null ? Number(savedBase) : computedPay);
     const otPay = override?.otHours !== undefined && override?.otRate !== undefined
       ? override.otHours * override.otRate
       : (row?.overtimePay ?? 0);
@@ -629,7 +642,8 @@ export default function AdminPayrollPage() {
     const now = new Date().toISOString();
     await Promise.all(toApprove.map(async r => {
       const override = rowOverrides[r.contractor.id];
-      const basePay = override?.pay !== undefined ? override.pay : r.pay;
+      const savedBase = payoutsMap[r.contractor.id]?.base_pay_override;
+      const basePay = override?.pay !== undefined ? override.pay : (savedBase != null ? Number(savedBase) : r.pay);
       const otPay = override?.otHours !== undefined && override?.otRate !== undefined
         ? override.otHours * override.otRate
         : r.overtimePay;
@@ -739,46 +753,93 @@ export default function AdminPayrollPage() {
   // (they drop back to hr_approved and can be re-requested) and delete the
   // batch. This is the no-SQL escape for a transfer created by mistake or one
   // stranded by a since-removed employee.
+  // Rules: nobody can cancel once someone in it is paid. HR can cancel a
+  // request the owner hasn't approved; only the owner can cancel an approved
+  // one (money may already be on its way). The other side is told why.
   const cancelBatch = async (b: any) => {
     if (!b || (paidByBatch[b.id]?.paid ?? 0) > 0) return;
-    if (!window.confirm(`Cancel this fund transfer for ${b.period_label}?\n\nThe ${b.contractor_count} payout${b.contractor_count !== 1 ? 's' : ''} go back to Approved and can be put in a new transfer.`)) return;
+    const approved = b.status === 'owner_approved';
+    if (approved && !isOwner) {
+      alert('The owner already approved this transfer. Ask the owner to cancel it.');
+      return;
+    }
+    const reason = window.prompt(
+      `Cancel the ${fmt(b.total_amount)} transfer for ${b.period_label}?${approved ? '\n\nYou already approved it: funds may already be on the way.' : ''}\n\nThe ${b.contractor_count} payslip${b.contractor_count !== 1 ? 's' : ''} go back to Approved. Reason (sent to ${approved ? 'HR' : 'the owner'}):`,
+      '',
+    );
+    if (reason === null) return;
     setWorkflowLoading(true);
     await supabase.from('hub_payouts').update({ batch_id: null }).eq('batch_id', b.id);
     await supabase.from('hub_payroll_batches').delete().eq('id', b.id);
-    logAudit({ actor_id: hubUser?.id, actor_name: hubUser?.full_name, action: 'delete', entity_type: 'payroll_batch', entity_id: b.id, description: `Cancelled fund transfer of ${fmt(b.total_amount)} for ${b.period_label}` });
+    logAudit({ actor_id: hubUser?.id, actor_name: hubUser?.full_name, action: 'delete', entity_type: 'payroll_batch', entity_id: b.id, description: `Cancelled fund transfer of ${fmt(b.total_amount)} for ${b.period_label}${reason.trim() ? ` — ${reason.trim()}` : ''}` });
+    supabase.functions.invoke('notify-owner', {
+      body: { type: 'fund_cancelled', period_label: b.period_label, total_amount: b.total_amount, reason: reason.trim() },
+    }).catch(console.error);
     await fetchWorkflow();
     setWorkflowLoading(false);
   };
 
 
+  // Undo steps a payslip back one stage and never deletes it (deleting lost
+  // HR's adjustments and the employee's dispute, and left the transfer
+  // impossible to close).
+  //   paid → approved (owner only) · approved → submitted/pending (pulled out
+  //   of an unapproved transfer) · submitted → back to the employee with a note
   const cancelPayout = async (contractorId: string) => {
     const p = payoutsMap[contractorId];
     if (!p) return;
-    const affectedBatchId = p.batch_id;
-    setWorkflowLoading(true);
+    const name = rows.find(r => r.contractor.id === contractorId)?.contractor.full_name ?? 'this employee';
+    const batch = p.batch_id ? batches.find((x: any) => x.id === p.batch_id) : null;
+
     if (p.status === 'paid') {
-      await supabase.from('hub_payouts').update({
-        status: 'hr_approved',
-        payment_date: null,
-        paid_at: null,
-      }).eq('id', p.id);
-    } else {
-      await supabase.from('hub_payouts').delete().eq('id', p.id);
+      if (!isOwner) { alert('Only the owner can undo a payment.'); return; }
+      if (!window.confirm(`Undo the payment to ${name}? Their payslip goes back to Approved. Marking it paid again re-sends the payslip.`)) return;
+    } else if (p.status === 'hr_approved' && batch?.status === 'owner_approved') {
+      alert('The owner already approved the transfer this payslip is in. Ask the owner to cancel the transfer first.');
+      setConfirmCancelId(null);
+      return;
     }
-    // Clean up the payout's own batch if nothing remains in it. Counted AFTER
-    // the mutation above: a deleted payout is gone from the count, while a
-    // reverted paid payout keeps its batch_id and correctly keeps the batch
-    // alive. Uses the id captured before the mutation, not the "active" batch,
-    // since the cancelled payout may belong to an earlier settled batch.
-    if (affectedBatchId) {
-      const { count } = await supabase
-        .from('hub_payouts')
-        .select('id', { count: 'exact', head: true })
-        .eq('batch_id', affectedBatchId);
-      if ((count ?? 0) === 0) {
-        await supabase.from('hub_payroll_batches').delete().eq('id', affectedBatchId);
+
+    let note = '';
+    if (p.status === 'submitted') {
+      const typed = window.prompt(`Send ${name}'s payslip back to them? Tell them what to fix (they'll see this):`, '');
+      if (typed === null) return;
+      note = typed.trim();
+    }
+
+    setWorkflowLoading(true);
+    let notice: { title: string; body: string } | null = null;
+    if (p.status === 'paid') {
+      await supabase.from('hub_payouts').update({ status: 'hr_approved', payment_date: null, paid_at: null }).eq('id', p.id);
+    } else if (p.status === 'hr_approved') {
+      await supabase.from('hub_payouts').update({
+        status: p.submitted_at ? 'submitted' : 'pending',
+        approved_at: null,
+        batch_id: null,
+      }).eq('id', p.id);
+      notice = { title: 'Payslip approval withdrawn', body: `HR is reviewing your ${selectedPeriod.label} payslip again.` };
+    } else if (p.status === 'submitted') {
+      await supabase.from('hub_payouts').update({ status: 'pending', hr_note: note || null }).eq('id', p.id);
+      notice = { title: 'Payslip sent back to you', body: note ? `${selectedPeriod.label}: ${note}` : `Please review and resubmit your ${selectedPeriod.label} payslip.` };
+    }
+
+    // Keep an unapproved transfer's total in step with what's left in it.
+    if (p.batch_id && p.status === 'hr_approved') {
+      const { data: left } = await supabase.from('hub_payouts').select('final_payout').eq('batch_id', p.batch_id);
+      if (!left?.length) {
+        await supabase.from('hub_payroll_batches').delete().eq('id', p.batch_id);
+      } else {
+        await supabase.from('hub_payroll_batches').update({
+          total_amount: left.reduce((s: number, r: any) => s + Number(r.final_payout ?? 0), 0),
+          contractor_count: left.length,
+        }).eq('id', p.batch_id);
       }
     }
+
+    if (notice) {
+      createHubNotifications([{ user_id: contractorId, type: 'payslip_returned', title: notice.title, body: notice.body, link: '/hub/contractor/payouts' }]).catch(console.error);
+    }
+    logAudit({ actor_id: hubUser?.id, actor_name: hubUser?.full_name, action: 'update', entity_type: 'payout', entity_id: String(p.id), description: `Undid ${p.status} payslip for ${name} (${selectedPeriod.label})${note ? ` — ${note}` : ''}` });
     setConfirmCancelId(null);
     await fetchWorkflow();
     setWorkflowLoading(false);
@@ -878,10 +939,7 @@ export default function AdminPayrollPage() {
     } else {
       logAudit({ actor_id: hubUser?.id, actor_name: hubUser?.full_name, action: 'close', entity_type: 'payroll_batch', entity_id: selectedPeriod.start, description: `Closed payroll period ${selectedPeriod.label}` });
       supabase.functions.invoke('notify-payroll-closed', {
-        body: {
-          batch_id: openForPeriod[0].id,
-          closed_by_name: hubUser?.full_name ?? null,
-        },
+        body: { period_start: selectedPeriod.start },
       }).catch((invokeError) => {
         console.error('Failed to queue payroll closed Slack notification:', invokeError);
       });

@@ -4,7 +4,6 @@ import { requireAdmin, adminClient, authErrorResponse } from '../_shared/require
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const SLACK_BOT_TOKEN = Deno.env.get('SLACK_BOT_TOKEN')!;
-const ABIGAIL_SLACK_ID = 'U091BL9PQ77';
 
 const cors = {
   'Access-Control-Allow-Origin': Deno.env.get('ALLOWED_ORIGIN') ?? '*',
@@ -50,97 +49,78 @@ function formatCurrency(amount: number | null | undefined) {
   }).format(Number(amount ?? 0));
 }
 
-async function sendNotification(batchId: string, closedByName?: string | null) {
+// Totals cover every transfer in the period (an off-cycle leaver batch used to
+// make the message report only the first batch). Goes to the owners and admins
+// by lookup, minus whoever closed it.
+async function sendNotification(periodStart: string | null, batchId: string | null, callerId: string) {
   const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
 
-  const { data: batch, error: batchError } = await supabase
-    .from('hub_payroll_batches')
-    .select('period_label, total_amount, contractor_count')
-    .eq('id', batchId)
-    .single();
-
-  if (batchError || !batch) {
-    console.error('notify-payroll-closed: batch lookup failed', batchError);
-    throw batchError ?? new Error('Payroll batch not found');
+  let start = periodStart;
+  if (!start && batchId) {
+    const { data: b } = await supabase.from('hub_payroll_batches').select('period_start').eq('id', batchId).maybeSingle();
+    start = b?.period_start ?? null;
   }
+  if (!start) throw new Error('Payroll period not found');
 
-  const { data: owners, error: ownerError } = await supabase
-    .from('hub_users')
-    .select('id, slack_id, full_name')
-    .eq('role', 'owner')
-    .eq('status', 'active')
-    .not('slack_id', 'is', null);
+  const { data: batches } = await supabase.from('hub_payroll_batches')
+    .select('id, period_label, total_amount, contractor_count').eq('period_start', start);
+  const ids = (batches ?? []).map((b: any) => b.id);
+  const { data: paid } = ids.length
+    ? await supabase.from('hub_payouts').select('contractor_id, final_payout').in('batch_id', ids).eq('status', 'paid')
+    : { data: [] as any[] };
+  const totalAmount = (paid ?? []).length
+    ? (paid ?? []).reduce((s: number, p: any) => s + Number(p.final_payout ?? 0), 0)
+    : (batches ?? []).reduce((s: number, b: any) => s + Number(b.total_amount ?? 0), 0);
+  const people = (paid ?? []).length
+    ? new Set((paid ?? []).map((p: any) => p.contractor_id)).size
+    : (batches ?? []).reduce((s: number, b: any) => s + Number(b.contractor_count ?? 0), 0);
+  const label = batches?.[0]?.period_label ?? start;
 
-  if (ownerError) {
-    console.error('notify-payroll-closed: owner lookup failed', ownerError);
-    throw ownerError;
-  }
-
-  const closer = closedByName?.trim() || 'Payroll Admin';
-  const total = formatCurrency(batch.total_amount);
-  const contractorCount = Number(batch.contractor_count ?? 0);
+  const { data: closer } = await supabase.from('hub_users').select('full_name').eq('id', callerId).maybeSingle();
   const message =
     `Payroll closed\n` +
-    `Period: ${batch.period_label}\n` +
-    `Total: ${total}\n` +
-    `Contractors: ${contractorCount}\n` +
-    `Closed by: ${closer}`;
+    `Period: ${label}\n` +
+    `Total: ${formatCurrency(totalAmount)}\n` +
+    `Employees: ${people}\n` +
+    `Closed by: ${closer?.full_name ?? 'Payroll Admin'}`;
 
-  const recipients = new Map<string, string>();
-  recipients.set(ABIGAIL_SLACK_ID, 'Abigail');
+  const { data: recipients } = await supabase.from('hub_users')
+    .select('id, slack_id').in('role', ['owner', 'admin']).eq('status', 'active').neq('id', callerId);
 
-  for (const owner of owners ?? []) {
-    if (owner.slack_id) recipients.set(owner.slack_id, owner.full_name || 'Owner');
-  }
-
-  if (recipients.size === 0) {
-    console.warn('notify-payroll-closed: no Slack recipients found');
-    return;
-  }
-
-  for (const owner of owners ?? []) {
-    if (owner.id) {
-      await fetch(`${SUPABASE_URL}/functions/v1/send-push`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${SUPABASE_SERVICE_KEY}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: owner.id, title: 'Payroll closed', body: message }),
-      }).catch(() => {});
+  await Promise.allSettled((recipients ?? []).map(async (r: any) => {
+    await fetch(`${SUPABASE_URL}/functions/v1/send-push`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${SUPABASE_SERVICE_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_id: r.id, title: 'Payroll closed', body: message, url: '/hub/admin/payroll' }),
+    }).catch(() => {});
+    if (r.slack_id && SLACK_BOT_TOKEN) {
+      try { await slackDm(r.slack_id, message); }
+      catch (error) { console.error('notify-payroll-closed: failed to DM recipient', { id: r.id, error }); }
     }
-  }
-
-  await Promise.allSettled(
-    Array.from(recipients.keys()).map(async (slackId) => {
-      try {
-        await slackDm(slackId, message);
-      } catch (error) {
-        console.error('notify-payroll-closed: failed to DM recipient', { slackId, error });
-      }
-    }),
-  );
+  }));
 }
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   // Admin-only: called from hub admin pages with the signed-in admin's session.
-  try { await requireAdmin(req, adminClient()); }
+  let caller;
+  try { caller = await requireAdmin(req, adminClient()); }
   catch (e) { const r = authErrorResponse(e, cors); if (r) return r; throw e; }
 
   try {
-    const { batch_id, closed_by_name } = await req.json();
-
-    if (!batch_id) {
-      return new Response(JSON.stringify({ error: 'batch_id required' }), { status: 400, headers: cors });
+    const { period_start, batch_id } = await req.json();
+    if (!period_start && !batch_id) {
+      return new Response(JSON.stringify({ error: 'period_start required' }), { status: 400, headers: cors });
     }
-
+    const callerId = caller.id;
     // @ts-ignore
     EdgeRuntime.waitUntil((async () => {
       try {
-        await sendNotification(String(batch_id), closed_by_name ? String(closed_by_name) : null);
+        await sendNotification(period_start ? String(period_start) : null, batch_id ? String(batch_id) : null, callerId);
       } catch (error) {
-        console.error('notify-payroll-closed background task failed', { batch_id, error });
+        console.error('notify-payroll-closed background task failed', { period_start, batch_id, error });
       }
     })());
-
     return new Response(JSON.stringify({ ok: true, queued: true }), { headers: cors });
   } catch (err) {
     return new Response(JSON.stringify({ error: String(err) }), { status: 500, headers: cors });
