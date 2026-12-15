@@ -216,7 +216,7 @@ export default function AddContractorModal({ onClose, onSuccess }: Props) {
                     <div><label className={labelCls}>Access Role</label>
                       <select value={profile.role} onChange={e => setP('role', e.target.value)} className={`${inputCls} bg-white`}>
                         <option value="contractor">Employee</option>
-                        <option value="admin">HR / Admin</option>
+                        <option value="admin">Admin (HR)</option>
                         <option value="owner">Owner</option>
                       </select></div>
                   </div>

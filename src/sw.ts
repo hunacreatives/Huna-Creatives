@@ -41,7 +41,7 @@ self.addEventListener('push', (event) => {
     body: payload.body ?? '',
     icon: '/apple-touch-icon.png',
     badge: '/favicon-32x32.png',
-    data: { url: payload.url ?? '/hub' },
+    data: { url: payload.url ?? '/hub/login' },
   };
 
   event.waitUntil(self.registration.showNotification(title, options));
@@ -49,7 +49,7 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const raw = (event.notification.data?.url as string) ?? '/hub';
+  const raw = (event.notification.data?.url as string) ?? '/hub/login';
   // Push payloads may carry absolute URLs (sometimes on the www. subdomain).
   // Normalize onto this worker's origin — concatenating origin + raw produced
   // garbage URLs for absolute links, and a www./apex mismatch kicks the click
@@ -58,7 +58,7 @@ self.addEventListener('notificationclick', (event) => {
   try {
     target = new URL(raw, self.location.origin);
   } catch {
-    target = new URL('/hub', self.location.origin);
+    target = new URL('/hub/login', self.location.origin);
   }
   const absoluteUrl = `${self.location.origin}${target.pathname}${target.search}${target.hash}`;
   event.waitUntil(

@@ -20,7 +20,7 @@ const SLACK_BOT_TOKEN = Deno.env.get('SLACK_BOT_TOKEN') ?? '';
 const ADMIN_SLACK_IDS = ['U091BL9PQ77', 'U0838LWSY4E'];
 const FROM_EMAIL = 'Huna Creatives <contact@hunacreatives.com>';
 const TEAM_EMAIL = 'contact@hunacreatives.com';
-const HUB = 'https://hub.hunacreatives.com';
+const HUB = 'https://www.hunacreatives.com';
 const CONFIRM_PAGE = 'https://www.hunacreatives.com/quote-requested';
 
 const supabase = createClient(

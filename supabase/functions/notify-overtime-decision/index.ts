@@ -8,7 +8,7 @@ const SLACK_BOT_TOKEN = Deno.env.get('SLACK_BOT_TOKEN');
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')!;
 const NOTIFY_EMAILS = ['duterteabigaile@gmail.com', 'francisfielroble@gmail.com']; // Abigail, Francis
 const FROM_EMAIL = 'Sentro OS <noreply@hunacreatives.com>';
-const OT_URL = 'https://www.hunacreatives.com/hub/contractor/overtime';
+const OT_URL = 'https://www.hunacreatives.com/hub/contractor/my-requests?tab=overtime';
 const ADMIN_OT_URL = 'https://www.hunacreatives.com/hub/admin/attendance';
 
 async function sendOvertimeApprovedEmail(contractor_name: string, hours: number, dateLabel: string) {

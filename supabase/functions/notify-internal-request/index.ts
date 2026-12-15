@@ -106,11 +106,10 @@ Deno.serve(async (req) => {
       doc_request:      { emoji: '📄', label: 'Document Request',         url: 'https://hunacreatives.com/hub/admin/docrequests',  btnLabel: 'View Doc Requests →' },
       credential_request: { emoji: '🔑', label: 'Credential Access Request', url: 'https://hunacreatives.com/hub/admin/credentials', btnLabel: 'View Credential Requests →' },
       contract_signed:  { emoji: '✍️',  label: 'Contract Signed',          url: 'https://hunacreatives.com/hub/admin/documents',        btnLabel: 'View Documents →' },
-      time_off:         { emoji: '🌴', label: 'Time Off Request',          url: 'https://hunacreatives.com/hub/admin/timeoff',          btnLabel: 'View Time Off →' },
-      overtime:         { emoji: '⏰', label: 'Overtime Request',          url: 'https://hunacreatives.com/hub/admin/overtime',         btnLabel: 'View Overtime →' },
+      overtime:         { emoji: '⏰', label: 'Overtime Request',          url: 'https://hunacreatives.com/hub/admin/requests?tab=overtime',         btnLabel: 'View Overtime →' },
       payment_verified: { emoji: '✅', label: 'Payment Verified',          url: 'https://hunacreatives.com/hub/admin/invoice-log',      btnLabel: 'View Invoice Log →' },
     };
-    const { emoji, label, url, btnLabel } = typeMap[type] ?? { emoji: '📋', label: type, url: 'https://hunacreatives.com/hub/admin', btnLabel: 'View Hub →' };
+    const { emoji, label, url, btnLabel } = typeMap[type] ?? { emoji: '📋', label: type, url: 'https://hunacreatives.com/hub/admin/dashboard', btnLabel: 'View Hub →' };
 
     const text = `${emoji} *${label}* from *${contractor_name}*${detail ? `\n> ${detail}` : ''}${notes ? `\n> _${notes}_` : ''}`;
     const pushTitle = `${label}`;

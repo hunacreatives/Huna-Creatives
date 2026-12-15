@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { ADVANCE_DAYS, isShortNotice } from '@/lib/leavePolicy';
 import { createPortal } from 'react-dom';
 import ContractorLayout from '@/pages/hub/components/ContractorLayout';
@@ -90,7 +91,13 @@ const daysBetween = (a: string, b: string) =>
 export default function ContractorMyRequestsPage() {
   const { user } = useAuth();
   const { isDemo } = useDemo();
-  const [tab, setTab] = useState<Tab>('requests');
+  // ?tab=timeoff|overtime deep links (menu shortcuts, decision notifications)
+  const [searchParams] = useSearchParams();
+  const tabParam = searchParams.get('tab');
+  const [tab, setTab] = useState<Tab>(tabParam === 'timeoff' || tabParam === 'overtime' ? tabParam : 'requests');
+  useEffect(() => {
+    if (tabParam === 'timeoff' || tabParam === 'overtime' || tabParam === 'requests') setTab(tabParam);
+  }, [tabParam]);
 
   // ── Requests state ──────────────────────────────────────────────────────────
   const [reqs, setReqs] = useState<HubRequest[]>([]);
@@ -445,7 +452,7 @@ export default function ContractorMyRequestsPage() {
                         {r.reason && <p className="text-xs text-gray-400 mt-0.5">{r.reason}</p>}
                         {r.admin_notes && (
                           <div className="mt-2 bg-gray-50 rounded-lg px-3 py-2">
-                            <p className="text-xs text-gray-500"><span className="font-medium">HR: </span>{r.admin_notes}</p>
+                            <p className="text-xs text-gray-500"><span className="font-medium">Note: </span>{r.admin_notes}</p>
                           </div>
                         )}
                       </div>
@@ -495,7 +502,7 @@ export default function ContractorMyRequestsPage() {
                       {r.reason && <p className="text-xs text-gray-400 mt-0.5">{r.reason}</p>}
                       {r.admin_notes && (
                         <div className="mt-2 bg-gray-50 rounded-lg px-3 py-2">
-                          <p className="text-xs text-gray-500"><span className="font-medium">HR: </span>{r.admin_notes}</p>
+                          <p className="text-xs text-gray-500"><span className="font-medium">Note: </span>{r.admin_notes}</p>
                         </div>
                       )}
                     </div>

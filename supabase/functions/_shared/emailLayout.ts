@@ -10,7 +10,7 @@
 import { inlineHtml, parseEmailBody } from './emailBody.ts';
 
 export const SITE_URL = 'https://hunacreatives.com';
-export const HUB_URL = 'https://hub.hunacreatives.com';
+export const HUB_URL = 'https://www.hunacreatives.com'; // hub.hunacreatives.com never resolved
 const INSTAGRAM_URL = 'https://www.instagram.com/hunacreatives/';
 const FACEBOOK_URL = 'https://www.facebook.com/hunacreatives/';
 const IMG = `${SITE_URL}/images`;

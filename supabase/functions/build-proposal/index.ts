@@ -71,7 +71,7 @@ Deno.serve(async (req) => {
       id: data.id,
       slug: data.slug,
       preview_url: `https://hunacreatives.com/p/${data.slug}`,
-      admin_url: `https://hub.hunacreatives.com/hub/admin/proposals/${data.id}`,
+      admin_url: `https://www.hunacreatives.com/hub/admin/proposals/${data.id}`,
     }), { headers: cors });
 
   } catch (err) {

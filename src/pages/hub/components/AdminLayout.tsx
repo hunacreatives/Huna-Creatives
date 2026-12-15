@@ -21,11 +21,11 @@ const ADMIN_BOTTOM_NAV = [
   { to: '/hub/admin/projects',      label: 'Projects',   icon: 'ri-folder-line' },
   { to: '/hub/admin/contractors',   label: 'Employees',  icon: 'ri-team-line' },
   { to: '/hub/admin/attendance',    label: 'Attendance', icon: 'ri-time-line' },
-  { to: '/hub/admin/documents',     label: 'Contracts',  icon: 'ri-file-text-line' },
+  { to: '/hub/admin/documents',     label: 'Contracts',  icon: 'ri-file-text-line' , ownerOnly: true },
   { to: '/hub/admin/requests',      label: 'Approvals',  icon: 'ri-inbox-line' },
   { to: '/hub/admin/payroll',       label: 'Payroll',    icon: 'ri-bar-chart-2-line' },
-  { to: '/hub/admin/invoice-log',   label: 'Invoices',   icon: 'ri-bill-line' },
-  { to: '/hub/admin/revenue',       label: 'Revenue',    icon: 'ri-line-chart-line' },
+  { to: '/hub/admin/invoice-log',   label: 'Invoices',   icon: 'ri-bill-line' , ownerOnly: true },
+  { to: '/hub/admin/revenue',       label: 'Revenue',    icon: 'ri-line-chart-line' , ownerOnly: true },
   { to: '/hub/admin/access',        label: 'Access',     icon: 'ri-lock-2-line' },
   { to: '/hub/admin/sop',           label: 'SOP',        icon: 'ri-book-open-line' },
   { to: '/hub/admin/announcements', label: 'Notices',    icon: 'ri-megaphone-line' },
@@ -48,6 +48,8 @@ interface SearchResult {
 }
 
 function GlobalSearch() {
+  const { hubUser: searchUser } = useAuth();
+  const ownerView = searchUser?.role === 'owner';
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
@@ -75,7 +77,7 @@ function GlobalSearch() {
     for (const p of (pRes.data || [])) {
       out.push({ type: 'project', id: p.id, title: p.project_name, subtitle: p.client_name, path: '/hub/admin/projects', icon: 'ri-folder-line' });
     }
-    for (const inv of (iRes.data || [])) {
+    for (const inv of (ownerView ? (iRes.data || []) : [])) {
       out.push({ type: 'invoice', id: inv.id, title: `Invoice #${inv.invoice_number}`, subtitle: inv.client_name, path: '/hub/admin/invoice-log', icon: 'ri-bill-line' });
     }
     for (const r of (rRes.data || [])) {
@@ -130,7 +132,7 @@ function GlobalSearch() {
     { label: 'Payroll page', path: '/hub/admin/payroll', icon: 'ri-bank-card-line' },
     { label: 'Employees page', path: '/hub/admin/contractors', icon: 'ri-team-line' },
     { label: 'Attendance page', path: '/hub/admin/attendance', icon: 'ri-time-line' },
-    { label: 'Schedule invoice', path: '/hub/admin/invoice-log', icon: 'ri-calendar-schedule-line' },
+    ...(ownerView ? [{ label: 'Schedule invoice', path: '/hub/admin/invoice-log', icon: 'ri-calendar-schedule-line' }] : []),
   ];
   const activeFilter = query.length >= 2 ? 'Results' : 'All';
 
@@ -196,7 +198,7 @@ function GlobalSearch() {
                 { name: 'Team', icon: 'ri-team-line', path: '/hub/admin/contractors' },
                 { name: 'Attendance', icon: 'ri-time-line', path: '/hub/admin/attendance' },
                 { name: 'Time Off', icon: 'ri-calendar-check-line', path: '/hub/admin/timeoff' },
-                { name: 'Invoices', icon: 'ri-file-text-line', path: '/hub/admin/invoice-log' },
+                ...(ownerView ? [{ name: 'Invoices', icon: 'ri-file-text-line', path: '/hub/admin/invoice-log' }] : []),
               ].map(p => (
                 <button key={p.name} onClick={() => { navigate(p.path); setOpen(false); }}
                   className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-gray-50 transition-colors cursor-pointer">
@@ -338,7 +340,7 @@ export default function AdminLayout({ children, title, actions }: Props) {
         }}>
         <div ref={bottomNavRef} onScroll={e => { savedBottomNavScroll = e.currentTarget.scrollLeft; }} className="overflow-x-auto scrollbar-hide">
           <div className="flex px-2 py-2 gap-1" style={{ minWidth: 'max-content' }}>
-            {ADMIN_BOTTOM_NAV.map(item => (
+            {ADMIN_BOTTOM_NAV.filter(item => !(item as { ownerOnly?: boolean }).ownerOnly || isDemo || hubUser?.role === 'owner').map(item => (
               <NavLink key={item.to} to={item.to}
                 className={({ isActive }) =>
                   `flex flex-col items-center gap-1 px-4 py-2 rounded-2xl transition-all cursor-pointer min-w-[68px] ${

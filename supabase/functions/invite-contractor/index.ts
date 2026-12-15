@@ -69,7 +69,8 @@ Deno.serve(async (req) => {
 
     // `role` arrives from the request body, so it has to be constrained to a
     // known set -- and only an owner may mint another owner/admin.
-    const ALLOWED_ROLES = ['contractor', 'employee', 'hr', 'admin', 'owner'];
+    // 'hr' and 'employee' were half-built (an 'employee' user hit a redirect loop): HR staff are 'admin'.
+    const ALLOWED_ROLES = ['contractor', 'admin', 'owner'];
     if (!ALLOWED_ROLES.includes(role)) {
       return new Response(JSON.stringify({ error: `Invalid role: ${role}` }), { status: 400, headers: cors });
     }

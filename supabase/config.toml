@@ -14,3 +14,9 @@ verify_jwt = false
 
 [functions.newsletter-intake]
 verify_jwt = false
+
+# Clicked straight from client emails (a plain GET link, no JWT). The function
+# checks the request's own public token. Without this line every redeploy
+# turned JWT checking back on and the email button returned 401.
+[functions.request-quotation]
+verify_jwt = false

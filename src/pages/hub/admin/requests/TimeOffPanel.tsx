@@ -123,7 +123,8 @@ export default function TimeOffPanel() {
 
   const openReview = (r: HubTimeOff) => {
     setSelected(r);
-    setHrNotes(r.hr_notes || r.admin_notes || '');
+    // HR's forwarding note is internal; the owner's box starts from the employee-facing note only.
+    setHrNotes(isOwner ? (r.admin_notes || '') : (r.hr_notes || ''));
   };
 
   // HR forwards to owner
@@ -133,7 +134,6 @@ export default function TimeOffPanel() {
     const { error } = await supabase.from('hub_time_off').update({
       status: 'forwarded',
       hr_notes: hrNotes,
-      admin_notes: hrNotes,
       forwarded_to_owner: true,
     }).eq('id', selected.id);
     if (error) {
@@ -166,7 +166,6 @@ export default function TimeOffPanel() {
     const { error } = await supabase.from('hub_time_off').update({
       status,
       admin_notes: hrNotes,
-      hr_notes: hrNotes,
     }).eq('id', selected.id);
     if (error) {
       setUpdating(false);
@@ -207,18 +206,23 @@ export default function TimeOffPanel() {
     fetchBlackouts();
   };
 
+  // Owner only, and only requests still waiting (pending or forwarded): HR
+  // could bulk-approve past the owner, and re-approving decided rows
+  // re-notified employees. Notes are left as they were.
   const bulkDecide = async (status: 'approved' | 'rejected') => {
-    if (selectedIds.size === 0) return;
+    if (!isOwner || selectedIds.size === 0) return;
     setBulkUpdating(true);
-    const { error } = await supabase.from('hub_time_off').update({ status, admin_notes: null }).in('id', Array.from(selectedIds));
+    const { data: changed, error } = await supabase.from('hub_time_off').update({ status })
+      .in('id', Array.from(selectedIds))
+      .in('status', ['pending', 'forwarded'])
+      .select('id, contractor_id, type, start_date, end_date');
     if (error) {
       setBulkUpdating(false);
       window.alert(`Bulk ${status === 'approved' ? 'approval' : 'rejection'} failed: ${error.message}`);
       return;
     }
-    logAudit({ actor_id: hubUser?.id, actor_name: hubUser?.full_name, action: status === 'approved' ? 'approve' : 'reject', entity_type: 'time_off', description: `Bulk ${status} ${selectedIds.size} leave request(s)` });
-    const selectedRequests = requests.filter(r => r.id != null && selectedIds.has(r.id));
-    for (const r of selectedRequests) {
+    logAudit({ actor_id: hubUser?.id, actor_name: hubUser?.full_name, action: status === 'approved' ? 'approve' : 'reject', entity_type: 'time_off', description: `Bulk ${status} ${changed?.length ?? 0} leave request(s)` });
+    for (const r of changed ?? []) {
       if (r.contractor_id) {
         supabase.functions.invoke('notify-timeoff-decision', {
           body: {
@@ -248,7 +252,7 @@ export default function TimeOffPanel() {
     if (selectedIds.size === requests.length) {
       setSelectedIds(new Set());
     } else {
-      setSelectedIds(new Set(requests.map(r => r.id!)));
+      setSelectedIds(new Set(requests.filter(r => r.status === 'pending' || r.status === 'forwarded').map(r => r.id!)));
     }
   };
 
@@ -342,7 +346,7 @@ export default function TimeOffPanel() {
                   <thead>
                     <tr className="border-b border-gray-100">
                       <th className="px-4 py-3 w-8">
-                        <input type="checkbox" checked={requests.length > 0 && selectedIds.size === requests.length} onChange={toggleSelectAll} className="cursor-pointer" />
+                        {isOwner && <input type="checkbox" checked={selectedIds.size > 0 && selectedIds.size === requests.filter(r => r.status === 'pending' || r.status === 'forwarded').length} onChange={toggleSelectAll} className="cursor-pointer" />}
                       </th>
                       {['Employee', 'Type', 'Dates', 'Days', 'Status', 'Filed', ''].map((h) => (
                         <th key={h} className="text-left text-xs font-medium text-gray-400 px-4 py-3">{h}</th>
@@ -355,7 +359,7 @@ export default function TimeOffPanel() {
                       return (
                         <tr key={r.id} className={`hover:bg-gray-50/50 transition-colors ${selectedIds.has(r.id!) ? 'bg-orange-50/50' : ''}`}>
                           <td className="px-4 py-3.5 w-8">
-                            <input type="checkbox" checked={selectedIds.has(r.id!)} onChange={() => toggleSelect(r.id!)} className="cursor-pointer" />
+                            {isOwner && (r.status === 'pending' || r.status === 'forwarded') && <input type="checkbox" checked={selectedIds.has(r.id!)} onChange={() => toggleSelect(r.id!)} className="cursor-pointer" />}
                           </td>
                           <td className="px-4 py-3.5">
                             <div className="flex items-center gap-2.5">
@@ -593,6 +597,13 @@ export default function TimeOffPanel() {
                 <span className={`text-xs px-2 py-1 rounded-full font-medium ${statusColors[selected.status]}`}>{statusLabels[selected.status]}</span>
               </div>
 
+              {isOwner && selected.hr_notes && (
+                <div>
+                  <p className="text-xs font-medium text-gray-700 mb-1">HR note (internal)</p>
+                  <p className="text-sm text-gray-600 bg-amber-50 border border-amber-100 rounded-lg p-3">{selected.hr_notes}</p>
+                </div>
+              )}
+
               {selected.reason && (
                 <div>
                   <p className="text-xs font-medium text-gray-700 mb-1">Employee's Reason</p>
@@ -602,10 +613,10 @@ export default function TimeOffPanel() {
 
               <div className="space-y-1">
                 <label className="text-xs font-medium text-gray-700">
-                  {isOwner ? 'Notes (visible to employee)' : 'HR Notes (forwarded to owner)'}
+                  {isOwner ? 'Note to the employee' : 'Internal note for the owner'}
                 </label>
                 <textarea value={hrNotes} onChange={(e) => setHrNotes(e.target.value)} rows={3}
-                  placeholder={isOwner ? 'Add notes for the contractor...' : 'Add notes before forwarding to owner...'}
+                  placeholder={isOwner ? 'Add a note for the employee...' : 'Internal note for the owner (the employee won\'t see this)...'}
                   className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FF6B35]/30 focus:border-[#FF6B35] resize-none" />
               </div>
 

@@ -619,7 +619,7 @@ export default function AdminPayrollPage() {
     const approvedPayout = existing
       ? { id: existing.id }
       : (await supabase.from('hub_payouts').select('id').eq('contractor_id', contractorId).eq('cutoff_start', selectedPeriod.start).single()).data;
-    if (approvedPayout?.id) {
+    if (approvedPayout?.id && contractorId !== hubUser?.id) {
       supabase.functions.invoke('notify-contractor', { body: { payout_id: approvedPayout.id, type: 'hr_approved' } }).catch(console.error);
       supabase.from('hub_notifications').insert({
         user_id: contractorId, type: 'payroll_approved',
@@ -671,7 +671,7 @@ export default function AdminPayrollPage() {
       .eq('cutoff_start', selectedPeriod.start)
       .eq('status', 'hr_approved');
     for (const np of newPayouts ?? []) {
-      if (toApprove.some(r => r.contractor.id === np.contractor_id)) {
+      if (np.contractor_id !== hubUser?.id && toApprove.some(r => r.contractor.id === np.contractor_id)) {
         supabase.functions.invoke('notify-contractor', { body: { payout_id: np.id, type: 'hr_approved' } }).catch(console.error);
         supabase.from('hub_notifications').insert({
           user_id: np.contractor_id, type: 'payroll_approved',

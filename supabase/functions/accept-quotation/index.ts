@@ -17,7 +17,7 @@ const PDFSHIFT_API_KEY = Deno.env.get('PDFSHIFT_API_KEY') ?? '';
 const ADMIN_SLACK_IDS = ['U091BL9PQ77', 'U0838LWSY4E'];
 const FROM_EMAIL = 'Huna Creatives <contact@hunacreatives.com>';
 const TEAM_EMAIL = 'contact@hunacreatives.com';
-const HUB = 'https://hub.hunacreatives.com';
+const HUB = 'https://www.hunacreatives.com';
 const SITE = 'https://www.hunacreatives.com';
 // Fallback project-brief form for the "proposal approved" email when the
 // proposal has no intake_template set. Leave blank and the email tells the

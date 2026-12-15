@@ -12,7 +12,7 @@ const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const FROM_EMAIL = 'hr@hunacreatives.com';
 const ABIGAIL_SLACK_ID = 'U091BL9PQ77';
-const HUB_URL = 'https://www.hunacreatives.com/hub/login';
+const HUB_URL = 'https://www.hunacreatives.com/hub/contractor/payouts';
 const PAYROLL_URL = 'https://www.hunacreatives.com/hub/admin/payroll';
 
 type NoticeEvent = 'sent' | 'reply' | 'decided';

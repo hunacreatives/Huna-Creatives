@@ -14,7 +14,7 @@ export const PAGE_HELP: Record<string, HelpEntry> = {
     title: 'Admin Dashboard',
     body: 'Your command center — see who is online, pending approvals, upcoming payroll, and quick stats across the whole team at a glance.',
   },
-  '/hub/admin/employees': {
+  '/hub/admin/contractors': {
     title: 'Employees',
     body: 'Your full team directory. Add employees, set their pay type and schedule, and open any profile to see attendance, documents, and payout history.',
   },

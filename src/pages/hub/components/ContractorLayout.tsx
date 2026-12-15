@@ -17,25 +17,24 @@ import PushPermissionBanner from './PushPermissionBanner';
 // doesn't snap back to the left on each tap (feels native instead).
 let savedBottomNavScroll: number | null = null;
 
+// Same items as the desktop sidebar. (Time Off / Overtime / Requests used to be
+// three tabs that all opened the same page, and "Notices" went to a removed page.)
 const BOTTOM_NAV = [
   { to: '/hub/contractor/dashboard',    label: 'Dashboard',    icon: 'ri-layout-grid-line' },
   { to: '/hub/contractor/projects',     label: 'My Work',      icon: 'ri-folder-line' },
-  { to: '/hub/contractor/payouts',      label: 'Payouts',      icon: 'ri-money-dollar-circle-line' },
   { to: '/hub/contractor/attendance',   label: 'Attendance',   icon: 'ri-time-line' },
-  { to: '/hub/contractor/timeoff',      label: 'Time Off',     icon: 'ri-calendar-event-line' },
-  { to: '/hub/contractor/overtime',     label: 'Overtime',     icon: 'ri-timer-flash-line' },
-  { to: '/hub/contractor/requests',     label: 'Requests',     icon: 'ri-inbox-line' },
+  { to: '/hub/contractor/my-requests',  label: 'Requests',     icon: 'ri-inbox-line' },
+  { to: '/hub/contractor/payouts',      label: 'Payouts',      icon: 'ri-money-dollar-circle-line' },
   { to: '/hub/contractor/documents',    label: 'Documents',    icon: 'ri-file-list-3-line' },
   { to: '/hub/contractor/credentials',  label: 'Credentials',  icon: 'ri-lock-2-line' },
   { to: '/hub/contractor/sop',          label: 'SOP',          icon: 'ri-book-open-line' },
-  { to: '/hub/contractor/announcements',label: 'Notices',      icon: 'ri-megaphone-line' },
   { to: '/hub/contractor/profile',      label: 'Profile',      icon: 'ri-user-line' },
 ];
 
 const QUICK_ACTIONS = [
   { label: 'Submit Payslip', icon: 'ri-send-plane-line', path: '/hub/contractor/payouts', iconCls: 'bg-orange-50 text-[#FF6B35]' },
-  { label: 'Request Time Off', icon: 'ri-calendar-check-line', path: '/hub/contractor/timeoff', iconCls: 'bg-emerald-50 text-emerald-600' },
-  { label: 'Log Overtime', icon: 'ri-time-line', path: '/hub/contractor/overtime', iconCls: 'bg-purple-50 text-purple-600' },
+  { label: 'Request Time Off', icon: 'ri-calendar-check-line', path: '/hub/contractor/my-requests?tab=timeoff', iconCls: 'bg-emerald-50 text-emerald-600' },
+  { label: 'Log Overtime', icon: 'ri-time-line', path: '/hub/contractor/my-requests?tab=overtime', iconCls: 'bg-purple-50 text-purple-600' },
   { label: 'View Projects', icon: 'ri-folder-line', path: '/hub/contractor/projects', iconCls: 'bg-sky-50 text-sky-600' },
 ];
 
@@ -44,11 +43,11 @@ const HUB_PAGES = [
   { label: 'My Work', description: 'One-time projects & workspace', icon: 'ri-folder-line', path: '/hub/contractor/projects', keywords: ['projects', 'work', 'workspace', 'brief', 'one-time'] },
   { label: 'Timeline', description: 'Gantt chart & schedule', icon: 'ri-bar-chart-grouped-line', path: '/hub/contractor/projects', keywords: ['timeline', 'gantt', 'schedule', 'chart', 'deadline', 'calendar'] },
   { label: 'My Payouts', description: 'Submit payslip & payment history', icon: 'ri-money-dollar-circle-line', path: '/hub/contractor/payouts', keywords: ['payout', 'payslip', 'salary', 'payment', 'submit', 'payroll', 'earn', 'money', 'income'] },
-  { label: 'Time Off', description: 'Leave, vacation & sick days', icon: 'ri-calendar-check-line', path: '/hub/contractor/timeoff', keywords: ['time off', 'leave', 'vacation', 'sick', 'pto', 'absence', 'holiday', 'rest'] },
-  { label: 'Overtime', description: 'Log & track overtime', icon: 'ri-time-line', path: '/hub/contractor/overtime', keywords: ['overtime', 'ot', 'extra hours', 'extra', 'additional'] },
+  { label: 'Time Off', description: 'Leave, vacation & sick days', icon: 'ri-calendar-check-line', path: '/hub/contractor/my-requests?tab=timeoff', keywords: ['time off', 'leave', 'vacation', 'sick', 'pto', 'absence', 'holiday', 'rest'] },
+  { label: 'Overtime', description: 'Log & track overtime', icon: 'ri-time-line', path: '/hub/contractor/my-requests?tab=overtime', keywords: ['overtime', 'ot', 'extra hours', 'extra', 'additional'] },
   { label: 'Documents', description: 'Contracts, files & signing', icon: 'ri-file-text-line', path: '/hub/contractor/documents', keywords: ['documents', 'files', 'contract', 'sign', 'upload', 'pdf', 'forms', 'letter', 'letters', 'memo'] },
-  { label: 'Attendance', description: 'Daily hours & clock log', icon: 'ri-calendar-todo-line', path: '/hub/contractor/dashboard', keywords: ['attendance', 'hours', 'clock', 'daily', 'log', 'slack', 'check in'] },
-  { label: 'Profile', description: 'Your account & settings', icon: 'ri-user-line', path: '/hub/contractor/dashboard', keywords: ['profile', 'account', 'settings', 'name', 'email', 'info'] },
+  { label: 'Attendance', description: 'Daily hours & clock log', icon: 'ri-calendar-todo-line', path: '/hub/contractor/attendance', keywords: ['attendance', 'hours', 'clock', 'daily', 'log', 'slack', 'check in'] },
+  { label: 'Profile', description: 'Your account & settings', icon: 'ri-user-line', path: '/hub/contractor/profile', keywords: ['profile', 'account', 'settings', 'name', 'email', 'info'] },
 ];
 
 interface Props {
@@ -408,7 +407,7 @@ export default function ContractorLayout({ children, title, titleContent, action
         }}>
         <div ref={bottomNavRef} onScroll={e => { savedBottomNavScroll = e.currentTarget.scrollLeft; }} className="overflow-x-auto scrollbar-hide">
           <div className="flex px-2 py-2 gap-1" style={{ minWidth: 'max-content' }}>
-            {BOTTOM_NAV.map(item => (
+            {BOTTOM_NAV.filter(item => hubUser?.payment_type !== 'project_based' || !['Attendance', 'Requests'].includes(item.label)).map(item => (
               <NavLink key={item.to} to={item.to}
                 className={({ isActive }) =>
                   `flex flex-col items-center gap-1 px-4 py-2 rounded-2xl transition-all cursor-pointer min-w-[68px] ${
