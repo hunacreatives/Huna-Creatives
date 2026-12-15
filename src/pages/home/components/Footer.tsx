@@ -101,10 +101,10 @@ export default function Footer({ isDark = false, forceLight = false, compact = f
               contact@hunacreatives.com
             </a>
             <a
-              href="tel:+6325056921"
+              href="tel:+639267516692"
               className={`text-[11px] transition-colors cursor-pointer hover:text-orange-500 ${shouldBeDark ? 'text-white/45' : 'text-black/45'}`}
             >
-              (032) 505 6921
+              (+63) 926 751 6692
             </a>
           </div>
           <div className="flex items-center gap-2">
@@ -173,9 +173,9 @@ export default function Footer({ isDark = false, forceLight = false, compact = f
                 className={`text-[11px] transition-colors cursor-pointer hover:text-orange-500 whitespace-nowrap ${shouldBeDark ? 'text-white/45' : 'text-black/45'}`}>
                 contact@hunacreatives.com
               </a>
-              <a href="tel:+6325056921"
+              <a href="tel:+639267516692"
                 className={`text-[11px] transition-colors cursor-pointer hover:text-orange-500 ${shouldBeDark ? 'text-white/45' : 'text-black/45'}`}>
-                (032) 505 6921
+                (+63) 926 751 6692
               </a>
             </div>
             <div className="w-px h-8 flex-shrink-0" style={{ background: borderColor }} />

@@ -5,6 +5,7 @@ import HubRouteGate from '@/components/feature/HubRouteGate';
 const HomePage = lazy(() => import('../pages/home/page'));
 const AboutPage = lazy(() => import('../pages/about/page'));
 const ServicesPage = lazy(() => import('../pages/services/page'));
+const WebDesignPage = lazy(() => import('../pages/services/web-design/page'));
 const ContactPage = lazy(() => import('../pages/contact/page'));
 const QuoteRequestedPage = lazy(() => import('../pages/quote-requested/page'));
 const BlogPage = lazy(() => import('../pages/blog/page'));
@@ -115,6 +116,10 @@ const routes: RouteObject[] = [
   {
     path: '/services',
     element: <ServicesPage />,
+  },
+  {
+    path: '/services/web-design',
+    element: <WebDesignPage />,
   },
   {
     path: '/portfolio',

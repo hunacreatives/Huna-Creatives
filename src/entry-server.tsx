@@ -21,6 +21,7 @@ export function publicRoutes(): string[] {
     '/',
     '/about',
     '/services',
+    '/services/web-design',
     '/portfolio',
     ...PORTFOLIO_CATEGORIES.map((c) => `/portfolio/${c}`),
     ...Object.keys(projectDataMap).map((s) => `/portfolio/project/${s}`),

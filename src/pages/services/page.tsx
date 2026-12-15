@@ -20,6 +20,7 @@ export const services = [
     description: 'Beautiful, responsive websites built to convert visitors into customers and reflect the quality of your brand.',
     tag: null,
     serviceKey: 'Website Design',
+    page: '/services/web-design',
     startingFrom: '$4,500',
     startingFromPH: '₱60,000',
   },
@@ -62,9 +63,9 @@ export const services = [
 ];
 
 // '₱35,000' / '$800/mo' → 35000 / 800
-const priceNumber = (label: string) => Number(label.replace(/\/.*$/, '').replace(/[^\d.]/g, ''));
+export const priceNumber = (label: string) => Number(label.replace(/\/.*$/, '').replace(/[^\d.]/g, ''));
 
-const testimonials = [
+export const testimonials = [
   {
     quote: "Huna Creatives didn't just design a logo — they gave The Second Haus a soul. Every detail, from the color palette to the hang tags, feels like it was made with so much care. I couldn't be happier.",
     author: 'Angelica L.',
@@ -391,7 +392,7 @@ export default function ServicesPage() {
               {services.map((service) => (
                 <button
                   key={service.title}
-                  onClick={() => navigate(`/contact?service=${encodeURIComponent(service.serviceKey)}`)}
+                  onClick={() => navigate(service.page ?? `/contact?service=${encodeURIComponent(service.serviceKey)}`)}
                   className="group relative rounded-2xl p-6 sm:p-7 text-left cursor-pointer transition-all duration-500 hover:-translate-y-1.5 flex flex-col"
                   style={glassCardStyle}
                 >
@@ -426,7 +427,7 @@ export default function ServicesPage() {
                       )}
                     </span>
                     <span className="flex items-center gap-1.5 text-xs font-semibold text-[#075056] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:translate-x-1 sm:group-hover:translate-x-0 transition-all duration-300">
-                      Get a quote <i className="ri-arrow-right-line text-sm" />
+                      {service.page ? 'See web design' : 'Get a quote'} <i className="ri-arrow-right-line text-sm" />
                     </span>
                   </div>
                 </button>

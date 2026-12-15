@@ -108,7 +108,7 @@ export default function TermsOfServicePage() {
             <p>
               Questions about these Terms? Reach us at{' '}
               <a href="mailto:contact@hunacreatives.com" className="text-orange-600 hover:underline">contact@hunacreatives.com</a>{' '}
-              or (032) 505 6921.
+              or (+63) 926 751 6692.
             </p>
           </section>
         </div>

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import Navigation from '../../../components/feature/Navigation';
 import Footer from '../../home/components/Footer';
 import { useSEO } from '../../../hooks/useSEO';
+import { webDesignSites } from '../webDesignSites';
 
 /* -------------------------------------------------------------------------- */
 /*  Removed TypeScript‑only interfaces – they cause a syntax error in a plain  */
@@ -495,113 +496,6 @@ const EmailMarketingLayout = ({ category }) => {
 };
 
 /* ── Web Design dedicated layout ──────────────────────────────────────────── */
-const webDesignSites = [
-  {
-    id: 'rsvp-studio',
-    name: 'The RSVP Studio',
-    url: 'https://thersvpstudio.com',
-    displayUrl: 'thersvpstudio.com',
-    category: 'Web Design & Development',
-    description:
-      'Our own event website platform. Couples and hosts build a wedding, birthday or christening website with RSVPs built in \u2014 free to make yourself, or designed for you from \u20b13,000 \u2014 with guest lists, email confirmations and online payments behind it.',
-    tags: ['Web Design', 'Web App', 'Events', 'Payments', 'Sub-brand'],
-    year: '2026',
-    accentColor: '#2f5bd3',
-    accentBg: 'rgba(47,91,211,0.1)',
-    image: '/images/rsvp-studio-home.webp',
-    comingSoon: false,
-  },
-  {
-    id: 'hulma-cebu',
-    name: 'Hulma Cebu',
-    url: 'https://hulmacebu.com',
-    displayUrl: 'hulmacebu.com',
-    category: 'Web Design & UI/UX',
-    description:
-      'A premium fiberglass materials brand built from the ground up — product catalog, project galleries, material look-books, and a lead capture flow tuned for B2B hospitality and architecture clients.',
-    tags: ['Web Design', 'UI/UX', 'Product Catalog', 'Lead Generation'],
-    year: '2024',
-    accentColor: '#c4a882',
-    accentBg: 'rgba(196,168,130,0.1)',
-    image: '/images/171bfd1b-938b-4646-820a-d40659dd77d6_Screenshot-2026-03-27-at-12.53.20AM.png',
-    comingSoon: false,
-  },
-  {
-    id: 'fs-architects',
-    name: 'FS Architects',
-    url: 'https://fsarchitects.ph',
-    displayUrl: 'fsarchitects.ph',
-    category: 'Web Design & Branding',
-    description:
-      'A trilingual public site where the architecture stays the loudest thing on the page, plus their own dedicated app \u2014 an instance of Sentro running attendance, requests, payroll and appraisals, installed on the team\u2019s phones so the owner can check the practice from anywhere.',
-    tags: ['Web Design', 'Web Development', 'Dedicated App', 'Staff App', 'Architecture'],
-    year: '2025',
-    accentColor: '#7a8fa0',
-    accentBg: 'rgba(122,143,160,0.1)',
-    image: '/images/fsarchitects-home.png',
-    comingSoon: false,
-  },
-  {
-    id: 'smartgrid-western',
-    name: 'SmartGrid Western',
-    url: 'https://smartgridwestern.com',
-    displayUrl: 'smartgridwestern.com',
-    category: 'Web Design & Development',
-    description:
-      'A turnkey battery energy storage company selling a genuinely complex proposition to commercial property owners. The site had to make "no capital outlay" credible fast — a clear economics story, industry-specific proof, and an assessment request flow that qualifies leads before the first call.',
-    tags: ['Web Design', 'Clean Energy', 'Lead Generation', 'B2B'],
-    year: '2026',
-    accentColor: '#18b46c',
-    accentBg: 'rgba(24,180,108,0.1)',
-    image: '/images/smartgrid-western-home.png',
-    comingSoon: false,
-  },
-  {
-    id: 'palm-barge',
-    name: 'Palm Island Barge Co.',
-    url: 'https://palmbarge.com.au',
-    displayUrl: 'palmbarge.com.au',
-    category: 'Web Design & Development',
-    description:
-      'Maritime services website for an Australian barge operator connecting Lucinda to Palm Island. Timetables, service listings, and an online enquiry system built for reliability.',
-    tags: ['Web Design', 'Services', 'Australia', 'Transport'],
-    year: '2024',
-    accentColor: '#f9a825',
-    accentBg: 'rgba(249,168,37,0.1)',
-    image: '/images/968636a3-15e7-48ef-8452-b827dbfc706a_Screenshot-2026-03-27-at-12.53.00AM.png',
-    comingSoon: false,
-  },
-  {
-    id: 'wjd-management',
-    name: 'WJD Management',
-    url: 'https://wjdpm.com',
-    displayUrl: 'wjdpm.com',
-    category: 'Web Design & Development',
-    description:
-      'A professional property management company serving Northern Virginia since 1983. Full-service site with rental listings, owner resources, tenant portals, and local market insights.',
-    tags: ['Web Design', 'Property Management', 'Real Estate', 'Virginia'],
-    year: '2024',
-    accentColor: '#6b9fb8',
-    accentBg: 'rgba(107,159,184,0.1)',
-    image: '/images/d755c44c-3c91-4bc2-b4a0-52e262066e1c_Screenshot-2026-03-27-at-12.53.13AM.png',
-    comingSoon: false,
-  },
-  {
-    id: 'obra-majoralia',
-    name: 'Obra Majoralia',
-    url: '#',
-    displayUrl: 'obramajoralia.com',
-    category: 'Web Design & Branding',
-    description:
-      'A new project currently in progress. Full case study and live preview dropping soon.',
-    tags: ['Web Design', 'Architecture', 'Branding'],
-    year: '2025',
-    accentColor: '#8a7a6a',
-    accentBg: 'rgba(138,122,106,0.1)',
-    image: '/images/obra-majoralia-home.jpg',
-    comingSoon: true,
-  },
-];
 
 /* ── Digital invitations ──────────────────────────────────────────────────
    Separate from the client-site list: these are single-purpose event sites

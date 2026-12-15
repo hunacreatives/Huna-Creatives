@@ -137,7 +137,7 @@ const llms = [
   ] : []),
   '## Main pages',
   '',
-  ...['/services', '/portfolio', '/sentro', '/about', '/contact'].map(pageLine).filter(Boolean),
+  ...['/services', '/services/web-design', '/portfolio', '/sentro', '/about', '/contact'].map(pageLine).filter(Boolean),
   '',
   '## Case studies and guides',
   '',
@@ -151,6 +151,8 @@ const llms = [
   '',
   `- Start a project or ask for a quote: ${SITE}/contact`,
   '- Email: contact@hunacreatives.com',
+  '- Phone: +63 926 751 6692',
+  `- Book a 30-minute call: https://calendly.com/hunacreatives/30min`,
   '',
 ].join('\n');
 writeFileSync(join(clientDir, 'llms.txt'), llms);

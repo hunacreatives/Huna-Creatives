@@ -11,3 +11,6 @@ verify_jwt = false
 # Meta Lead Ads webhook — Meta can't send a JWT; requests are verified with the app-secret signature
 [functions.meta-lead-webhook]
 verify_jwt = false
+
+[functions.newsletter-intake]
+verify_jwt = false
