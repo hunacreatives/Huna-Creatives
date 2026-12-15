@@ -1,3 +1,4 @@
+import { requireServiceRole, authErrorResponse } from '../_shared/requireCaller.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 const SLACK_BOT_TOKEN = Deno.env.get('SLACK_BOT_TOKEN')!;
@@ -155,6 +156,9 @@ async function updateMessage(ts: string, blocks: any[]) {
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+  // Scheduled job only: pg_cron sends the service-role key from Vault.
+  try { requireServiceRole(req); }
+  catch (e) { const r = authErrorResponse(e, cors); if (r) return r; throw e; }
 
   const body = await req.json().catch(() => ({}));
 

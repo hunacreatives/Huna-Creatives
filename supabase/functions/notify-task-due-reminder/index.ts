@@ -1,3 +1,4 @@
+import { requireServiceRole, authErrorResponse } from '../_shared/requireCaller.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { hasPush } from '../_shared/push.ts';
 
@@ -29,6 +30,9 @@ function getPHTDate(offsetDays = 0): string {
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+  // Scheduled job only: pg_cron sends the service-role key from Vault.
+  try { requireServiceRole(req); }
+  catch (e) { const r = authErrorResponse(e, cors); if (r) return r; throw e; }
 
   try {
     const url = new URL(req.url);

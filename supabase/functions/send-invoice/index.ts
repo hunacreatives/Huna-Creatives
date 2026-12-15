@@ -1,5 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { requireOwner, adminClient, authErrorResponse } from '../_shared/requireCaller.ts';
+import { requireOwner, requireServiceRole, adminClient, authErrorResponse } from '../_shared/requireCaller.ts';
 import { invoiceEmail } from './email.ts';
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')!;
@@ -41,8 +41,12 @@ function normalizeRecipients(input: unknown) {
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
 
-  // Admin-only workflow; ungated, any visitor could trigger it.
-  try { await requireOwner(req, adminClient()); }
+  // Owner sends from the hub; process-scheduled-invoices sends with the
+  // service-role key. (Owner-only broke scheduled invoices from Aug 21.)
+  try {
+    try { requireServiceRole(req); }
+    catch { await requireOwner(req, adminClient()); }
+  }
   catch (e) { const r = authErrorResponse(e, cors); if (r) return r; throw e; }
 
   try {

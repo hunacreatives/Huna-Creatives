@@ -1,3 +1,4 @@
+import { requireServiceRole, authErrorResponse } from '../_shared/requireCaller.ts';
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -16,6 +17,9 @@ const ALERT_DAYS = [30, 14, 7, 1];
 
 serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  // Scheduled job only: pg_cron sends the service-role key from Vault.
+  try { requireServiceRole(req); }
+  catch (e) { const r = authErrorResponse(e, CORS); if (r) return r; throw e; }
 
   const today = new Date();
   today.setHours(0, 0, 0, 0);
