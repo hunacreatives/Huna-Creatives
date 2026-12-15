@@ -257,11 +257,8 @@ export default function ContractorMyRequestsPage() {
     }
     setShowLeaveModal(false);
     const days = halfDay ? 0.5 : Math.ceil((new Date(leaveEnd).getTime() - new Date(leaveStart).getTime()) / 86400000) + 1;
-    supabase.functions.invoke('notify-internal-request', {
-      body: { type: 'time_off', contractor_name: user.full_name, detail: `${leaveType} · ${leaveStart}${halfDay ? '' : ` – ${leaveEnd}`}`, notes: leaveReason || null },
-    }).catch(console.error);
     supabase.functions.invoke('notify-admin', {
-      body: { type: 'time_off_submitted', data: { contractor_name: user.full_name, leave_type: leaveType, start_date: leaveStart, end_date: halfDay ? leaveStart : leaveEnd, days } },
+      body: { type: 'time_off_submitted', data: { contractor_name: user.full_name, leave_type: leaveType, start_date: leaveStart, end_date: halfDay ? leaveStart : leaveEnd, days, reason: leaveReason || null } },
     }).catch(console.error);
     fetchLeaves();
   };

@@ -83,11 +83,13 @@ Deno.serve(async (req) => {
     const tasks = await pgGet('hub_project_tasks', `select=title&id=eq.${task_id}`);
     const taskTitle = tasks[0]?.title ?? 'a task';
 
+    const notified = new Set<string>();
     for (const mention of mentions) {
       const mentioned = team.find((m: any) =>
         (m.full_name ?? '').toLowerCase().split(' ').some((p: string) => p === mention)
       );
-      if (!mentioned || mentioned.id === author_id) continue;
+      if (!mentioned || mentioned.id === author_id || notified.has(mentioned.id)) continue;
+      notified.add(mentioned.id);
 
       const deepLink = `${HUB_URL}?workspace=${project_id}&task=${task_id}`;
 
@@ -136,7 +138,7 @@ Deno.serve(async (req) => {
       await sendPush(mentioned.id, `${author_name} mentioned you`, `In "${taskTitle}": ${body.slice(0, 100)}`, deepLink);
     }
 
-    return new Response(JSON.stringify({ ok: true, mentions }), { headers: CORS });
+    return new Response(JSON.stringify({ ok: true, mentions, notified: [...notified] }), { headers: CORS });
   } catch (err) {
     return new Response(JSON.stringify({ error: String(err) }), { status: 500, headers: CORS });
   }

@@ -81,20 +81,22 @@ export default function NotificationBell() {
       // New time off requests
       const { data: toReqs } = await supabase
         .from('hub_time_off')
-        .select('id, type, created_at, hub_users(full_name)')
+        .select('id, type, status, created_at, hub_users(full_name)')
         .gte('created_at', since)
-        .eq('status', 'pending')
+        // The owner also sees requests HR forwarded for their decision.
+        .in('status', hubUser.role === 'owner' ? ['pending', 'forwarded'] : ['pending'])
         .order('created_at', { ascending: false })
         .limit(5);
 
       for (const r of toReqs || []) {
         const name = (r as any).hub_users?.full_name?.split(' ')[0] ?? 'Someone';
+        const forwarded = (r as any).status === 'forwarded';
         items.push({
-          id: `timeoff-${r.id}`,
+          id: `timeoff-${r.id}${forwarded ? '-fwd' : ''}`,
           icon: 'ri-calendar-event-line',
           iconBg: 'bg-purple-50',
           iconColor: 'text-purple-500',
-          title: `${name} requested time off`,
+          title: forwarded ? `${name}'s leave needs your decision` : `${name} requested time off`,
           body: `Type: ${r.type}`,
           time: new Date(r.created_at),
         });
@@ -258,26 +260,7 @@ export default function NotificationBell() {
     } else {
       // Employee notifications
 
-      // New announcements
-      const { data: anns } = await supabase
-        .from('hub_announcements')
-        .select('id, title, created_at')
-        .gte('created_at', since)
-        .eq('published', true)
-        .order('created_at', { ascending: false })
-        .limit(5);
-
-      for (const a of anns || []) {
-        items.push({
-          id: `ann-${a.id}`,
-          icon: 'ri-megaphone-line',
-          iconBg: 'bg-orange-50',
-          iconColor: 'text-[#FF6B35]',
-          title: 'New announcement',
-          body: a.title,
-          time: new Date(a.created_at!),
-        });
-      }
+      // Announcements come from hub_notifications rows (notify-announcement), not built here.
 
       // Payout status updates
       const { data: payouts } = await supabase
@@ -336,27 +319,7 @@ export default function NotificationBell() {
         }
       }
 
-      // Request updates
-      const { data: reqUpdates } = await supabase
-        .from('hub_requests')
-        .select('id, title, status, updated_at')
-        .eq('contractor_id', hubUser.id)
-        .gte('updated_at', since)
-        .in('status', ['resolved', 'in_review'])
-        .order('updated_at', { ascending: false })
-        .limit(5);
-
-      for (const r of reqUpdates || []) {
-        items.push({
-          id: `requpd-${r.id}`,
-          icon: 'ri-file-text-line',
-          iconBg: 'bg-sky-50',
-          iconColor: 'text-sky-500',
-          title: `Request ${r.status === 'in_review' ? 'in review' : 'resolved'}`,
-          body: r.title,
-          time: new Date(r.updated_at),
-        });
-      }
+      // Request updates come from hub_notifications rows (Request Center), not built here.
 
       // Comments on announcements you reacted to
       const { data: myReactions } = await supabase

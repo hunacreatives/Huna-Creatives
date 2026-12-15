@@ -1,3 +1,7 @@
+import { adminClient, requireAdminOrService, authErrorResponse } from '../_shared/requireCaller.ts';
+
+const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
+const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const SLACK_BOT_TOKEN = Deno.env.get('SLACK_BOT_TOKEN')!;
 const CHANNELS = ['C0830PCGQK1'];
 
@@ -53,18 +57,81 @@ async function postToSlack(channel: string, title: string, body: string, priorit
   });
 }
 
+// Where employees read announcements (the old /hub/contractor/announcements page was merged into the dashboard).
+const EMPLOYEE_LINK = '/hub/contractor/dashboard';
+
+async function pushTo(user_id: string, title: string, body: string, url: string) {
+  await fetch(`${SUPABASE_URL}/functions/v1/send-push`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${SUPABASE_SERVICE_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ user_id, title, body, url }),
+  }).catch(() => {});
+}
+
+// One fan-out for every way an announcement goes live (posted now, draft
+// published later, scheduled publish): Slack channel + bell row + push to
+// every active employee.
+// Body: { announcement_id, slack?: boolean }  (slack:false when the caller already posted to Slack)
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
 
+  const db = adminClient();
+  try { await requireAdminOrService(req, db); }
+  catch (e) { const r = authErrorResponse(e, cors); if (r) return r; throw e; }
+
   try {
-    const { title, body, priority = 'normal', category = 'general', poster_name } = await req.json();
-    if (!title || !body) {
-      return new Response(JSON.stringify({ error: 'title and body required' }), { status: 400, headers: cors });
+    const { announcement_id, slack = true } = await req.json();
+    if (!announcement_id) {
+      return new Response(JSON.stringify({ error: 'announcement_id required' }), { status: 400, headers: cors });
     }
 
-    await Promise.all(CHANNELS.map(ch => postToSlack(ch, title, body, priority, category, poster_name)));
+    const { data: a, error } = await db
+      .from('hub_announcements')
+      .select('id, title, body, priority, category, published, hub_users(full_name)')
+      .eq('id', announcement_id)
+      .maybeSingle();
+    if (error || !a) {
+      return new Response(JSON.stringify({ error: error?.message ?? 'not found' }), { status: 404, headers: cors });
+    }
+    if (!a.published) {
+      return new Response(JSON.stringify({ ok: true, skipped: 'not published' }), { headers: cors });
+    }
 
-    return new Response(JSON.stringify({ ok: true }), { headers: cors });
+    const priority = a.priority ?? 'normal';
+    const category = a.category ?? 'general';
+    const posterName = (a.hub_users as any)?.full_name;
+
+    if (slack) {
+      await Promise.all(CHANNELS.map(ch => postToSlack(ch, a.title, a.body, priority, category, posterName)));
+    }
+
+    // Bell + push for every active employee. Skip anyone who already has a bell
+    // row for this announcement, so a retry never notifies twice.
+    const { data: people } = await db
+      .from('hub_users')
+      .select('id')
+      .eq('status', 'active')
+      .in('role', ['contractor', 'employee']);
+    const link = `${EMPLOYEE_LINK}?announcement=${a.id}`;
+    const { data: already } = await db
+      .from('hub_notifications')
+      .select('user_id')
+      .eq('type', 'announcement')
+      .eq('link', link);
+    const done = new Set((already ?? []).map((r: any) => r.user_id));
+    const targets = (people ?? []).map((p: any) => p.id as string).filter((id) => !done.has(id));
+
+    const title = priority === 'urgent' ? `🚨 ${a.title}` : a.title;
+    const body = String(a.body).slice(0, 100);
+    if (targets.length) {
+      const { error: insErr } = await db.from('hub_notifications').insert(
+        targets.map((user_id) => ({ user_id, type: 'announcement', title, body, link, read: false })),
+      );
+      if (insErr) console.error('hub_notifications insert failed', insErr);
+      await Promise.all(targets.map((id) => pushTo(id, title, body, link)));
+    }
+
+    return new Response(JSON.stringify({ ok: true, notified: targets.length }), { headers: cors });
   } catch (err) {
     return new Response(JSON.stringify({ error: String(err) }), { status: 500, headers: cors });
   }

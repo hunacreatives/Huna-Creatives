@@ -183,7 +183,7 @@ const rsvpBuildPost: BlogArticle = {
     {
       type: 'paragraph',
       content:
-        'Payments run through PayMongo, so hosts pay with GCash, Maya, a card or QR Ph from any banking app. The receipt is our own branded email, and it appears in the dashboard as soon as the payment clears. The same checkout handles Premium, web addresses and invoices for the sites we design for clients. Semi-Custom websites start at ₱3,000 and Custom websites at ₱8,000.',
+        'Hosts pay by scanning our GCash, BDO or BPI QR code with any banking app, then send the reference number. Once we confirm it, the receipt goes out as our own branded email and the payment shows in the dashboard. The same checkout handles Premium, web addresses and invoices for the sites we design for clients. Semi-Custom websites start at ₱3,000 and Custom websites at ₱8,000.',
     },
     { type: 'heading', content: 'The studio side, and Mesa' },
     {
@@ -211,7 +211,7 @@ const rsvpBuildPost: BlogArticle = {
     {
       type: 'paragraph',
       content:
-        'The Philippines had 98.0 million internet users at the end of 2025, according to DataReportal. Most of them will open an invitation on a phone, often on mobile data. So phone photos, which come off the camera at 3 to 15 MB, are shrunk in the browser before they upload, then served from Cloudflare. The design gallery uses still cards, so it does not lag while you browse 27 animated designs. Scenes redraw every frame while the page is moving and keep idle motion light when it is not. The stack is React on the front end, Supabase for accounts and data, Vercel for hosting, PayMongo for payments and Resend for email: each picked because it does one job for the host and does it reliably.',
+        'The Philippines had 98.0 million internet users at the end of 2025, according to DataReportal. Most of them will open an invitation on a phone, often on mobile data. So phone photos, which come off the camera at 3 to 15 MB, are shrunk in the browser before they upload, then served from Cloudflare. The design gallery uses still cards, so it does not lag while you browse 27 animated designs. Scenes redraw every frame while the page is moving and keep idle motion light when it is not. The stack is React on the front end, Supabase for accounts and data, Vercel for hosting and Resend for email: each picked because it does one job for the host and does it reliably.',
     },
     { type: 'heading', content: 'Launch, and what comes next' },
     {
@@ -245,7 +245,7 @@ const rsvpBuildPost: BlogArticle = {
     },
     {
       q: 'Can guests send cash gifts through GCash or Maya?',
-      a: 'Yes. Add your GCash, Maya or bank QR code under Gifts in the builder and guests can scan it straight from the invitation website. Payments to The RSVP Studio itself accept GCash, Maya, cards and QR Ph through PayMongo.',
+      a: 'Yes. Add your GCash, Maya or bank QR code under Gifts in the builder and guests can scan it straight from the invitation website. Payments to The RSVP Studio itself work the same way: scan our GCash, BDO or BPI QR code and send the reference number.',
     },
     {
       q: 'How much does a custom invitation website cost?',

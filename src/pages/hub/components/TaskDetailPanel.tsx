@@ -789,7 +789,12 @@ export default function TaskDetailPanel({
           }
         }
 
-        // Notify assignees + admins when task is meaningfully changed
+        // Notify assignees + admins when task is meaningfully changed.
+        // People just added already got "New task assigned" above — skip them here.
+        // notify-ok: notify-task-assigned → new assignees; notify-task-updated → everyone else (skip_user_ids)
+        const newlyAssignedIds = assigneesChanged
+          ? nextAssigneeIds.filter(id => !previousAssigneeIds.includes(id))
+          : [];
         if (statusChanged || assigneesChanged) {
           const notifBody = statusChanged
             ? `${currentUserName} marked "${title}" as ${status.replace('_', ' ')}`
@@ -803,6 +808,7 @@ export default function TaskDetailPanel({
               updated_by_id: currentUserId,
               updated_by_name: currentUserName,
               change_description: notifBody,
+              skip_user_ids: newlyAssignedIds,
             },
           }).catch(console.error);
         }
@@ -1009,24 +1015,32 @@ export default function TaskDetailPanel({
       const norm = { ...data, reactions: {}, seen_by: (data as any).seen_by ?? [], hub_users: commenter ? { full_name: commenter.full_name, avatar_url: commenter.avatar_url ?? null } : { full_name: currentUserName, avatar_url: null } };
       setComments(prev => [...prev, norm]);
       await logActivity(task.id, 'comment_added', 'added a comment');
-      // Notify all assignees + admins about the comment
-      supabase.functions.invoke('notify-task-updated', {
-        body: {
-          task_id: task.id,
-          project_id: task.project_id,
-          task_title: task.title,
-          project_name: projectName,
-          updated_by_id: currentUserId,
-          updated_by_name: currentUserName,
-          change_description: `${currentUserName} commented on "${task.title}"`,
-          notification_type: 'task_comment',
-        },
-      }).catch(console.error);
-      if (newComment.includes('@')) {
-        supabase.functions.invoke('notify-task-mention', {
-          body: { comment_id: data.id, task_id: task.id, author_id: currentUserId, author_name: currentUserName, body: newComment.trim(), project_id: task.project_id },
-        }).catch(console.error);
-      }
+      // Mentions first: anyone mentioned gets "X mentioned you" and is then
+      // skipped by the general "X commented" notice to watchers.
+      // notify-ok: mention → mentioned people; task-updated → other watchers (skip_user_ids)
+      const commentBody = newComment.trim();
+      (async () => {
+        let mentionedIds: string[] = [];
+        if (commentBody.includes('@')) {
+          const { data: mentionRes } = await supabase.functions.invoke('notify-task-mention', {
+            body: { comment_id: data.id, task_id: task.id, author_id: currentUserId, author_name: currentUserName, body: commentBody, project_id: task.project_id },
+          });
+          mentionedIds = (mentionRes as any)?.notified ?? [];
+        }
+        await supabase.functions.invoke('notify-task-updated', {
+          body: {
+            task_id: task.id,
+            project_id: task.project_id,
+            task_title: task.title,
+            project_name: projectName,
+            updated_by_id: currentUserId,
+            updated_by_name: currentUserName,
+            change_description: `${currentUserName} commented on "${task.title}"`,
+            notification_type: 'task_comment',
+            skip_user_ids: mentionedIds,
+          },
+        });
+      })().catch(console.error);
     }
     setNewComment('');
     setCommentFiles([]);

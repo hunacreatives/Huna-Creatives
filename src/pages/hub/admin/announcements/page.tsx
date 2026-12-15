@@ -5,7 +5,6 @@ import { HubAnnouncement } from '@/lib/types';
 import { useAuth } from '@/contexts/AuthContext';
 import { useDemo } from '@/contexts/DemoContext';
 import { DEMO_ANNOUNCEMENTS } from '@/lib/demoData';
-import { createHubNotifications } from '@/lib/hubNotifications';
 
 const priorityColors: Record<string, string> = {
   normal: 'bg-gray-100 text-gray-600',
@@ -85,29 +84,20 @@ export default function AnnouncementsPage() {
         category: form.category, published: form.published,
         scheduled_at: isScheduled ? new Date(form.scheduled_at).toISOString() : null,
       };
+      // notify-announcement fans out to everyone (Slack channel + bell + push).
+      // It runs when an announcement goes live: posted now, or a draft/scheduled
+      // one switched to "post now". Scheduled ones go out via the cron publisher.
+      let goLiveId: number | null = null;
       if (editing) {
         ({ error } = await supabase.from('hub_announcements').update({ ...payload, updated_at: new Date().toISOString() }).eq('id', editing.id));
+        if (!error && form.published && !editing.published) goLiveId = editing.id as number;
       } else {
-        ({ error } = await supabase.from('hub_announcements').insert({ ...payload, posted_by: hubUser?.id }));
-        if (!error && form.published && !isScheduled) {
-          supabase.functions.invoke('notify-announcement', {
-            body: { title: form.title, body: form.body, priority: form.priority, category: form.category, poster_name: hubUser?.full_name, poster_avatar: hubUser?.avatar_url },
-          }).catch(console.error);
-          // In-app notifications for all active contractors
-          supabase.from('hub_users').select('id').eq('status', 'active').eq('role', 'contractor').then(({ data }) => {
-            if (!data?.length) return;
-            createHubNotifications(
-              data.map(u => ({
-                user_id: u.id,
-                type: 'announcement',
-                title: form.priority === 'urgent' ? '🚨 ' + form.title : form.title,
-                body: form.body.slice(0, 100),
-                link: '/hub/contractor/announcements',
-                read: false,
-              }))
-            ).catch(console.error);
-          });
-        }
+        let inserted: { id: number } | null = null;
+        ({ data: inserted, error } = await supabase.from('hub_announcements').insert({ ...payload, posted_by: hubUser?.id }).select('id').single());
+        if (!error && form.published && !isScheduled && inserted) goLiveId = inserted.id;
+      }
+      if (goLiveId != null) {
+        supabase.functions.invoke('notify-announcement', { body: { announcement_id: goLiveId } }).catch(console.error);
       }
       if (error) { setSaveError(error.message); return; }
       setShowModal(false);

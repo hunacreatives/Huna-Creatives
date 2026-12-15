@@ -1271,7 +1271,7 @@ export default function AdminProjectsPage() {
           title: 'New project assigned',
           body: `You've been added to "${proj.project_name}"`,
           link: '/hub/contractor/projects', read: false,
-        }]).catch(console.error);
+        }], { push: false }).catch(console.error); // notify-project-assigned sends the push
       }
     }
     fetchAll();

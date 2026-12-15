@@ -82,14 +82,17 @@ Deno.serve(async (req) => {
       const deepLink = `${HUB_URL}?workspace=${task.project_id}&task=${task.id}`;
 
       for (const assignee of assignees ?? []) {
-        await supabase.from('hub_notifications').insert({
+        {
+      const { error: notifErr } = await supabase.from('hub_notifications').insert({
           user_id: assignee.id,
           type: 'task_due_reminder',
           title: `Task due ${whenLabel}`,
           body: `"${task.title}" is due ${whenLabel} — ${projectName}`,
           link: deepLink,
           read: false,
-        }).catch(() => {});
+        });
+      if (notifErr) console.error('hub_notifications insert failed', notifErr);
+    }
 
         if (assignee.slack_id && SLACK_BOT_TOKEN && !(await hasPush(assignee.id))) {
           await fetch('https://slack.com/api/chat.postMessage', {

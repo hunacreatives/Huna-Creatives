@@ -858,8 +858,9 @@ export default function AdminPayrollPage() {
   const closePeriod = async () => {
     const openForPeriod = batches.filter(b => b.status !== 'closed');
     if (openForPeriod.length === 0 || isDemo) return;
+    const nextP = nextPeriodToOpen;
     const confirmed = window.confirm(
-      `Close payroll period "${selectedPeriod.label}"?\n\nThis will:\n• Lock ${openForPeriod.length === 1 ? 'the fund transfer' : `all ${openForPeriod.length} fund transfers`} permanently\n• Make all payslips read-only\n• Archive this period from the active view\n\nThis cannot be undone.`
+      `Close payroll period "${selectedPeriod.label}"${nextP ? ` and open ${nextP.label}` : ''}?\n\nThis will:\n• Lock ${openForPeriod.length === 1 ? 'the fund transfer' : `all ${openForPeriod.length} fund transfers`} permanently\n• Make all payslips read-only\n• Archive this period from the active view${nextP ? `\n• Open ${nextP.label} for employees` : ''}\n\nThis cannot be undone.`
     );
     if (!confirmed) return;
     setWorkflowLoading(true);
@@ -888,7 +889,8 @@ export default function AdminPayrollPage() {
       // this close — no browser-side save, so a dropped connection here can't
       // lose the report. "Save PDF to Drive" remains as a manual retry.
       await fetchWorkflow();
-      alert(`Payroll period closed. The PDF report is being saved to Google Drive automatically — it will appear in the Payroll folder within a minute.`);
+      if (nextP) await openNextPeriod();
+      alert(`Payroll period closed${nextP ? ` and ${nextP.label} is open` : ''}. The PDF report is being saved to Google Drive automatically — it will appear in the Payroll folder within a minute.`);
     }
     setWorkflowLoading(false);
   };
@@ -1531,6 +1533,15 @@ export default function AdminPayrollPage() {
   // period out from under the rest of the team.
   const allVisibleRowsPaid =
     rows.length > 0 && rows.every(r => payoutsMap[r.contractor.id]?.status === 'paid');
+  // The period after the selected one, if it isn't open for employees yet.
+  // Offered on the same button as Close Period so it never gets forgotten.
+  const nextPeriodToOpen = (() => {
+    const idx = periods.findIndex(p => p.start === selectedPeriod.start);
+    const nextP = idx !== -1 && idx < periods.length - 1 ? periods[idx + 1] : null;
+    if (!nextP || (activePeriodStart && nextP.start <= activePeriodStart)) return null;
+    return nextP;
+  })();
+
   const canCloseSelectedPeriod =
     !isSelectedPeriodClosed &&
     batches.length > 0 &&
@@ -1784,6 +1795,8 @@ export default function AdminPayrollPage() {
                   // Already open (or a later period is): offering to "open" it
                   // again from an archived view would move payroll backwards.
                   if (activePeriodStart && nextP.start <= activePeriodStart) return null;
+                  // Once everyone's paid, the Fund Transfer card offers it on the Close button instead.
+                  if (canCloseSelectedPeriod || isSelectedPeriodClosed) return null;
                   return (
                     <span className="flex-shrink-0 flex items-center gap-1.5">
                       <button
@@ -2473,9 +2486,20 @@ export default function AdminPayrollPage() {
                       {batches.length > 1 ? `All ${batches.length} transfers settled` : 'All employees paid'}
                     </p>
                   </div>
-                  <button onClick={closePeriod} disabled={workflowLoading}
-                    className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg cursor-pointer disabled:opacity-40 transition-colors flex-shrink-0">
-                    <i className="ri-lock-line text-[11px]"></i> Close Period
+                  <button onClick={closePeriod} disabled={workflowLoading || openingNextPeriod}
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg cursor-pointer disabled:opacity-40 transition-colors flex-shrink-0 whitespace-nowrap">
+                    <i className="ri-lock-line text-[11px]"></i> {nextPeriodToOpen ? `Close & open ${nextPeriodToOpen.label}` : 'Close Period'}
+                  </button>
+                </div>
+              )}
+
+              {/* Closed, but the next period was never opened — same spot, so it can't be missed */}
+              {isSelectedPeriodClosed && nextPeriodToOpen && (
+                <div className="flex items-center justify-between gap-3 bg-orange-50 border border-orange-100 rounded-xl px-4 py-3">
+                  <p className="text-xs font-medium text-orange-700">Period closed. {nextPeriodToOpen.label} isn't open for employees yet.</p>
+                  <button onClick={openNextPeriod} disabled={openingNextPeriod}
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-[#FF6B35] hover:bg-[#e55a27] text-white text-xs font-semibold rounded-lg cursor-pointer disabled:opacity-40 transition-colors flex-shrink-0 whitespace-nowrap">
+                    {openingNextPeriod ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-arrow-right-circle-line"></i>} Open {nextPeriodToOpen.label}
                   </button>
                 </div>
               )}

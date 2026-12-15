@@ -66,6 +66,12 @@ Deno.serve(async (req) => {
   for (const a of due) {
     const posterName = (a.hub_users as any)?.full_name;
     await Promise.all(CHANNELS.map(ch => postToSlack(ch, a.title, a.body, a.priority, a.category, posterName)));
+    // Bell + push to employees, same as an announcement posted right away.
+    await fetch(`${SUPABASE_URL}/functions/v1/notify-announcement`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${SUPABASE_SERVICE_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ announcement_id: a.id, slack: false }),
+    }).catch((e) => console.error('notify-announcement failed', e));
   }
 
   return new Response(JSON.stringify({ ok: true, published: due.length }), { headers: cors });

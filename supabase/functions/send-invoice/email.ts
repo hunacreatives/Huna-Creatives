@@ -58,7 +58,7 @@ export function invoiceEmail(i: InvoiceEmail): string {
           })
         : '',
       i.notes ? p(esc(i.notes), { small: true, muted: true }) : '',
-      i.isPaid ? '' : p('<strong>Pay securely online.</strong> Tap below and scan the QR code with GCash, Maya, or your bank’s app. Your payment is confirmed automatically.'),
+      i.isPaid ? '' : p('<strong>Pay online.</strong> Tap below to choose GCash, BDO, or GoTyme, scan the QR code, then upload your proof of payment. We’ll confirm within 1–2 business days.'),
     ].join(''),
     buttons: i.isPaid ? [] : [{ label: 'Pay now', url: i.payUrl }],
     note: 'Questions about this invoice? Just reply to this email.',

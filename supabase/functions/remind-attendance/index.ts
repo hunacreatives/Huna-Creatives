@@ -74,6 +74,17 @@ Deno.serve(async (req) => {
       .in('user_id', ids)
       .in('date', [todayStr, yesterdayStr]);
 
+    // Approved leave covering today or yesterday — nobody on leave gets "you haven't logged in".
+    const { data: leaves } = await supabase
+      .from('hub_time_off')
+      .select('contractor_id, start_date, end_date, half_day')
+      .in('contractor_id', ids)
+      .eq('status', 'approved')
+      .lte('start_date', todayStr)
+      .gte('end_date', yesterdayStr);
+    const leaveOn = (userId: string, date: string) =>
+      (leaves || []).find((l: any) => l.contractor_id === userId && l.start_date <= date && l.end_date >= date) ?? null;
+
     const hoursMap: Record<string, Record<string, any>> = {};
     for (const h of recentHours || []) {
       if (!hoursMap[h.user_id]) hoursMap[h.user_id] = {};
@@ -101,6 +112,8 @@ Deno.serve(async (req) => {
         : todayStr;
 
       const hoursRow = hoursMap[c.id]?.[shiftDate];
+      const leave = leaveOn(c.id, shiftDate);
+      if (leave && !leave.half_day) continue; // full day off: no reminders
       const firstName = c.full_name.split(' ')[0];
 
       // Require a stored slack_id to send DMs (punches happen in Slack)
@@ -109,7 +122,8 @@ Deno.serve(async (req) => {
       // ── Log-on reminder ───────────────────────────────────────────────────
       // Send once, 15–30 min after shift_start, if no punch-in recorded
       const minSinceStart = minutesSince(phCurrentMin, shiftStartMin);
-      if ((testMode || (minSinceStart >= 15 && minSinceStart < 30)) && !hoursRow?.first_on) {
+      // Half-day leave can mean a late start, so skip the log-on nudge (log-off still applies).
+      if ((testMode || (minSinceStart >= 15 && minSinceStart < 30)) && !hoursRow?.first_on && !leave) {
         const timeLabel = c.shift_start.slice(0, 5);
         reminders.push({
           slackId: c.slack_id,

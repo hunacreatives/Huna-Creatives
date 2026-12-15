@@ -38,6 +38,7 @@ Deno.serve(async (req) => {
       updated_by_name,
       change_description,
       notification_type,
+      skip_user_ids,
     } = await req.json();
 
     const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
@@ -64,8 +65,11 @@ Deno.serve(async (req) => {
     const watcherIds: string[] = (watchers ?? []).map((w: any) => w.user_id);
 
     // Deduplicate: assignees + watchers, exclude updater
+    // Exclude the updater and anyone the caller already notified about this
+    // same action (new assignees, people @mentioned in the comment).
+    const skip = new Set<string>([updated_by_id, ...(Array.isArray(skip_user_ids) ? skip_user_ids : [])]);
     const toNotifyIds = [...new Set([...assigneeIds, ...watcherIds])].filter(
-      (id) => id !== updated_by_id
+      (id) => !skip.has(id)
     );
 
     if (toNotifyIds.length === 0) {
@@ -134,10 +138,11 @@ Deno.serve(async (req) => {
             ],
           }),
         }).catch(() => {});
-
-        await sendPush(supabase, user.id, notifTitle, notifBody, deepLink);
       }
     }
+
+    // Push to everyone notified (the Slack loop above only covers people without the app).
+    await Promise.all(toNotifyIds.map((uid) => sendPush(supabase, uid, notifTitle, notifBody, deepLink)));
 
     return new Response(JSON.stringify({ ok: true, notified: toNotifyIds.length }), { headers: cors });
   } catch (err) {

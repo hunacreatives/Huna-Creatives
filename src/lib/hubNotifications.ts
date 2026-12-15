@@ -9,7 +9,13 @@ export interface HubNotificationInput {
   read?: boolean;
 }
 
-export async function createHubNotifications(notifications: HubNotificationInput[]) {
+// Inserts in-app (bell) notifications and, by default, pushes each one.
+// Pass { push: false } when a notify-* edge function for the same event
+// already sends the push — otherwise the person gets it twice.
+export async function createHubNotifications(
+  notifications: HubNotificationInput[],
+  { push = true }: { push?: boolean } = {},
+) {
   if (!notifications.length) return;
 
   const rows = notifications.map((notification) => ({
@@ -19,6 +25,7 @@ export async function createHubNotifications(notifications: HubNotificationInput
 
   const { error } = await supabase.from('hub_notifications').insert(rows);
   if (error) throw error;
+  if (!push) return;
 
   const results = await Promise.allSettled(
     rows.map((notification) =>
@@ -35,4 +42,21 @@ export async function createHubNotifications(notifications: HubNotificationInput
   results.forEach((r) => {
     if (r.status === 'rejected') console.error('send-push failed:', r.reason);
   });
+}
+
+// Employee hears back when HR completes or rejects a document request by hand.
+export async function notifyDocRequestDecision(
+  req: { contractor_id: string; doc_type: string; status: string },
+  newStatus: string,
+  notes?: string | null,
+) {
+  if (newStatus === req.status || !['completed', 'rejected'].includes(newStatus)) return;
+  const done = newStatus === 'completed';
+  await createHubNotifications([{
+    user_id: req.contractor_id,
+    type: 'doc_request_update',
+    title: done ? 'Your document is ready' : 'Document request declined',
+    body: notes?.trim() ? `${req.doc_type} — ${notes.trim().slice(0, 80)}` : req.doc_type,
+    link: '/hub/contractor/documents',
+  }]);
 }

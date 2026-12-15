@@ -42,8 +42,8 @@ const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
 
-async function pushToAdmins(title: string, body: string, url?: string) {
-  const { data: admins } = await supabase.from('hub_users').select('id').in('role', ['admin', 'owner']).eq('status', 'active');
+async function pushToAdmins(title: string, body: string, url?: string, roles: string[] = ['admin', 'owner']) {
+  const { data: admins } = await supabase.from('hub_users').select('id').in('role', roles).eq('status', 'active');
   await Promise.all((admins ?? []).map((a: any) =>
     fetch(`${SUPABASE_URL}/functions/v1/send-push`, {
       method: 'POST',
@@ -51,6 +51,11 @@ async function pushToAdmins(title: string, body: string, url?: string) {
       body: JSON.stringify({ user_id: a.id, title, body, url }),
     }).catch(() => {})
   ));
+}
+
+async function getOwnerEmails(): Promise<string[]> {
+  const { data } = await supabase.from('hub_users').select('email').eq('role', 'owner').eq('status', 'active');
+  return (data || []).map((u: any) => u.email).filter(Boolean);
 }
 
 async function getAdminEmails(): Promise<string[]> {
@@ -98,7 +103,7 @@ serve(async (req) => {
     const admins = await getAdminEmails();
 
     if (type === 'time_off_submitted') {
-      const { contractor_name, leave_type, start_date, end_date, days } = data;
+      const { contractor_name, leave_type, start_date, end_date, days, reason } = data;
       await sendEmail(
         admins,
         `Leave Request: ${contractor_name}`,
@@ -108,13 +113,27 @@ serve(async (req) => {
           <div style="background:#f9fafb;border-radius:8px;padding:14px;margin-bottom:16px">
             <div style="display:flex;justify-content:space-between;margin-bottom:8px"><span style="color:#6b7280;font-size:13px">Dates</span><span style="font-size:13px;font-weight:600;color:#111827">${start_date}${start_date !== end_date ? ` – ${end_date}` : ''}</span></div>
             <div style="display:flex;justify-content:space-between"><span style="color:#6b7280;font-size:13px">Duration</span><span style="font-size:13px;font-weight:600;color:#111827">${days} day${days !== 1 ? 's' : ''}</span></div>
+            ${reason ? `<p style="margin:10px 0 0;font-size:13px;color:#6b7280">${String(reason).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as Record<string, string>)[c])}</p>` : ''}
           </div>
           <a href="https://hunacreatives.com/hub/admin/timeoff" style="display:inline-block;background:#FF6B35;color:#fff;padding:10px 20px;border-radius:8px;font-size:13px;font-weight:600;text-decoration:none">Review Request →</a>`
         )
       );
       const daysText = days ? ` (${days} day${days !== 1 ? 's' : ''})` : '';
-      await slackDmAdmins(`📅 Leave request — ${contractor_name}`, actionBlocks(`📅 *Leave request*\n*${contractor_name}* is requesting ${leave_type} from ${start_date} to ${end_date}${daysText}.`, 'Review request →', 'https://www.hunacreatives.com/hub/admin/timeoff'));
+      await slackDmAdmins(`📅 Leave request — ${contractor_name}`, actionBlocks(`📅 *Leave request*\n*${contractor_name}* is requesting ${leave_type} from ${start_date} to ${end_date}${daysText}.${reason ? `\n> _${reason}_` : ''}`, 'Review request →', 'https://www.hunacreatives.com/hub/admin/timeoff'));
       await pushToAdmins('Leave request', `${contractor_name} is requesting ${leave_type} from ${start_date} to ${end_date}.`, 'https://hunacreatives.com/hub/admin/timeoff');
+    }
+
+    if (type === 'time_off_forwarded') {
+      // HR forwarded a leave request for the owner's decision. Owner only; the
+      // owner's bell also lists forwarded requests.
+      const { contractor_name, leave_type, start_date, end_date, forwarded_by } = data;
+      const range = start_date === end_date ? start_date : `${start_date} to ${end_date}`;
+      await pushToAdmins(
+        'Leave needs your decision',
+        `${forwarded_by ?? 'HR'} forwarded ${contractor_name}'s ${leave_type} request (${range}).`,
+        'https://hunacreatives.com/hub/admin/requests?tab=timeoff',
+        ['owner'],
+      );
     }
 
     if (type === 'overtime') {
@@ -146,8 +165,9 @@ serve(async (req) => {
       const rows = invoices.map(inv =>
         `<tr><td style="padding:8px 12px;border-bottom:1px solid #f3f4f6;font-size:13px">#${inv.invoice_number}</td><td style="padding:8px 12px;border-bottom:1px solid #f3f4f6;font-size:13px">${inv.client_name}</td><td style="padding:8px 12px;border-bottom:1px solid #f3f4f6;font-size:13px;color:#ef4444;font-weight:600">${inv.days_overdue}d overdue</td><td style="padding:8px 12px;border-bottom:1px solid #f3f4f6;font-size:13px;font-weight:600">₱${inv.balance.toLocaleString()}</td></tr>`
       ).join('');
+      // Client money is owner-only (invoice log is an owner page): email + push the owner, one digest.
       await sendEmail(
-        admins,
+        await getOwnerEmails(),
         `${invoices.length} overdue invoice${invoices.length > 1 ? 's' : ''}`,
         baseTemplate(
           `${invoices.length} Overdue Invoice${invoices.length > 1 ? 's' : ''}`,
@@ -155,11 +175,7 @@ serve(async (req) => {
           <a href="https://hunacreatives.com/hub/admin/invoice-log" style="display:inline-block;background:#FF6B35;color:#fff;padding:10px 20px;border-radius:8px;font-size:13px;font-weight:600;text-decoration:none">View Invoice Log →</a>`
         )
       );
-      for (const inv of invoices) {
-        const balanceFmt = '₱' + (inv.balance as number).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-        await slackDmAdmins(`⚠️ Invoice past due — ${inv.client_name}`, actionBlocks(`⚠️ *Invoice past due*\nInvoice #${inv.invoice_number} for *${inv.client_name}* (${balanceFmt}) is ${inv.days_overdue} days past due.`, 'View invoice →', 'https://www.hunacreatives.com/hub/admin/invoice-log'));
-      }
-      await pushToAdmins('Overdue invoices', `${invoices.length} invoice${invoices.length > 1 ? 's are' : ' is'} past due. Review needed.`, 'https://hunacreatives.com/hub/admin/invoice-log');
+      await pushToAdmins('Overdue invoices', invoices.length === 1 ? `#${invoices[0].invoice_number} · ${invoices[0].client_name} is ${invoices[0].days_overdue} days past due.` : `${invoices.length} invoices are past due. Review needed.`, 'https://hunacreatives.com/hub/admin/invoice-log', ['owner']);
     }
 
     if (type === 'contract_expiring') {

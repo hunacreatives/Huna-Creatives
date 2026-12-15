@@ -7,6 +7,7 @@ import { HubRequest, HubUser } from '@/lib/types';
 import { useAuth } from '@/contexts/AuthContext';
 import { useDemo } from '@/contexts/DemoContext';
 import { DEMO_REQUESTS, DEMO_OVERTIME } from '@/lib/demoData';
+import { createHubNotifications } from '@/lib/hubNotifications';
 
 type Tab = 'requests' | 'overtime' | 'timeoff';
 
@@ -103,11 +104,23 @@ export default function AdminRequestsPage() {
   const updateReqStatus = async (id: number, status: string) => {
     setReqUpdating(true);
     const { error } = await supabase.from('hub_requests').update({ status, admin_notes: reqNotes, updated_at: new Date().toISOString() }).eq('id', id);
+    setReqUpdating(false);
     if (error) {
       window.alert(`Failed to update request: ${error.message}`);
       return;
     }
-    setReqUpdating(false);
+    // Tell the employee when their request moves forward (bell + push).
+    const req = reqs.find(r => r.id === id) ?? selectedReq;
+    const label: Record<string, string> = { in_review: 'is in review', resolved: 'was resolved', closed: 'was closed' };
+    if (req?.contractor_id && label[status]) {
+      createHubNotifications([{
+        user_id: req.contractor_id,
+        type: 'request_update',
+        title: `Your request ${label[status]}`,
+        body: reqNotes.trim() ? `${req.title} — ${reqNotes.trim().slice(0, 80)}` : req.title,
+        link: '/hub/contractor/my-requests',
+      }]).catch(console.error);
+    }
     setSelectedReq(null);
     fetchReqs();
   };

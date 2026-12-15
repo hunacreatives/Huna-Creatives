@@ -107,6 +107,10 @@ Deno.serve(async (req) => {
       return new Response(JSON.stringify({ error: 'Payment link not found' }), { status: 200, headers: cors });
     }
 
+    if (link.status === 'paid' || link.status === 'closed') {
+      return new Response(JSON.stringify({ error: 'This invoice is already paid.' }), { status: 200, headers: cors });
+    }
+
     if (link.status === 'submitted') {
       return new Response(JSON.stringify({ error: 'Proof of payment has already been submitted for this invoice.' }), { status: 200, headers: cors });
     }

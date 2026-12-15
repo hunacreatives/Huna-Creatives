@@ -81,14 +81,17 @@ Deno.serve(async (req) => {
         }
 
         // Insert hub_notification
-        await supabase.from('hub_notifications').insert({
+        {
+      const { error: notifErr } = await supabase.from('hub_notifications').insert({
           user_id: contractor_id,
           type: 'payroll_batch_approved',
           title: 'Payroll approved',
           body: `Your payment of ${payoutFmt} for ${period_label} has been approved.`,
           link: PAYOUTS_URL,
           read: false,
-        }).catch(() => {});
+        });
+      if (notifErr) console.error('hub_notifications insert failed', notifErr);
+    }
 
         await sendPush(contractor_id, 'Payroll approved', `Your payment of ${payoutFmt} for ${period_label} has been approved and is being processed.`, PAYOUTS_URL);
         results.push({ contractor_id, ok: true });

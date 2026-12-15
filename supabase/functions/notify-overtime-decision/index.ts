@@ -76,16 +76,19 @@ Deno.serve(async (req) => {
       ? `Your ${hours}h OT request for ${dateLabel} has been approved.`
       : `Your ${hours}h OT request for ${dateLabel} was not approved.`;
 
-    await supabase.from('hub_notifications').insert({
+    {
+      const { error: notifErr } = await supabase.from('hub_notifications').insert({
       user_id: contractor_id,
       type: approved ? 'overtime_approved' : 'overtime_rejected',
       title: notifTitle,
       body: notifBody,
       link: OT_URL,
       read: false,
-    }).catch(() => {});
+    });
+      if (notifErr) console.error('hub_notifications insert failed', notifErr);
+    }
 
-    if (user?.slack_id && SLACK_BOT_TOKEN && !(await hasPush(user.id))) {
+    if (user?.slack_id && SLACK_BOT_TOKEN && !(await hasPush(contractor_id))) {
       await fetch('https://slack.com/api/chat.postMessage', {
         method: 'POST',
         headers: { Authorization: `Bearer ${SLACK_BOT_TOKEN}`, 'Content-Type': 'application/json' },

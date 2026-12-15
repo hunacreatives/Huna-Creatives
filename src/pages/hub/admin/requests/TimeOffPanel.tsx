@@ -142,6 +142,18 @@ export default function TimeOffPanel() {
       return;
     }
     logAudit({ actor_id: hubUser?.id, actor_name: hubUser?.full_name, action: 'update', entity_type: 'time_off', entity_id: String(selected.id), description: `Forwarded ${selected.type} request from ${(selected as any).hub_users?.full_name} to owner` });
+    supabase.functions.invoke('notify-admin', {
+      body: {
+        type: 'time_off_forwarded',
+        data: {
+          contractor_name: (selected as any).hub_users?.full_name ?? 'An employee',
+          leave_type: selected.type,
+          start_date: selected.start_date,
+          end_date: selected.half_day ? selected.start_date : selected.end_date,
+          forwarded_by: hubUser?.full_name,
+        },
+      },
+    }).catch(console.error);
     setUpdating(false);
     setSelected(null);
     fetchRequests();

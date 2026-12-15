@@ -80,14 +80,17 @@ Deno.serve(async (req) => {
       await slackDm(user.slack_id, slackText).catch(() => {});
     }
 
-    await supabase.from('hub_notifications').insert({
+    {
+      const { error: notifErr } = await supabase.from('hub_notifications').insert({
       user_id: contractor_id,
       type: decision === 'approved' ? 'timeoff_approved' : 'timeoff_rejected',
       title: notifTitle,
       body: notifBody,
       link: TIMEOFF_URL,
       read: false,
-    }).catch(() => {});
+    });
+      if (notifErr) console.error('hub_notifications insert failed', notifErr);
+    }
 
     await sendPush(contractor_id, notifTitle, notifBody, TIMEOFF_URL);
 

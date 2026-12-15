@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import AdminLayout from '@/pages/hub/components/AdminLayout';
 import { supabase } from '@/lib/supabase';
+import { notifyDocRequestDecision } from '@/lib/hubNotifications';
 import { HubSignDocument, HubSignAssignment, HubUser, HubDocRequest } from '@/lib/types';
 import { useAuth } from '@/contexts/AuthContext';
 import { useDemo } from '@/contexts/DemoContext';
@@ -68,8 +69,9 @@ function ReviewModal({ req, onClose, onSaved }: { req: HubDocRequest; onClose: (
 
   const handleSave = async () => {
     setSaving(true);
-    await supabase.from('hub_doc_requests').update({ status, admin_notes: adminNotes || null, file_name: fileName || null, file_url: fileUrl || null, updated_at: new Date().toISOString() }).eq('id', req.id);
+    const { error } = await supabase.from('hub_doc_requests').update({ status, admin_notes: adminNotes || null, file_name: fileName || null, file_url: fileUrl || null, updated_at: new Date().toISOString() }).eq('id', req.id);
     setSaving(false);
+    if (!error) notifyDocRequestDecision(req, status, adminNotes).catch(console.error);
     onSaved();
   };
 
