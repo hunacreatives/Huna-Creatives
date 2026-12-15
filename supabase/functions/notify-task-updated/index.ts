@@ -1,3 +1,4 @@
+import { adminClient, getCaller, authErrorResponse } from '../_shared/requireCaller.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { hasPush } from '../_shared/push.ts';
 
@@ -34,14 +35,23 @@ Deno.serve(async (req) => {
       project_id,
       task_title,
       project_name,
-      updated_by_id,
-      updated_by_name,
+      updated_by_id: _claimedUpdaterId,
+      updated_by_name: _claimedUpdaterName,
       change_description,
       notification_type,
       skip_user_ids,
     } = await req.json();
 
     const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
+
+    // The updater is whoever is signed in, not what the body claims.
+    let caller;
+    try { caller = await getCaller(req, adminClient()); }
+    catch (e) { const r = authErrorResponse(e, cors); if (r) return r; throw e; }
+    const updated_by_id = caller.id;
+    const { data: me } = await supabase.from('hub_users').select('full_name').eq('id', caller.id).maybeSingle();
+    const updated_by_name = me?.full_name ?? 'Someone';
+    void _claimedUpdaterId; void _claimedUpdaterName;
 
     // Fetch task assignees
     const { data: task } = await supabase

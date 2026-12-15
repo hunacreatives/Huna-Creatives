@@ -1,3 +1,4 @@
+import { adminClient, getCaller, authErrorResponse } from '../_shared/requireCaller.ts';
 import { hasPush } from '../_shared/push.ts';
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -51,7 +52,20 @@ Deno.serve(async (req) => {
   if (!auth) return new Response(JSON.stringify({ error: 'Missing Authorization header' }), { status: 401, headers: CORS });
 
   try {
-    const { task_id, author_id, author_name, body, project_id } = await req.json();
+    const { task_id, comment_id, body, project_id } = await req.json();
+
+    // Author = whoever is signed in, and only for their own comment on this task.
+    let caller;
+    try { caller = await getCaller(req, adminClient()); }
+    catch (e) { const r = authErrorResponse(e, CORS); if (r) return r; throw e; }
+    if (!/^\d+$/.test(String(task_id)) || !/^[0-9a-f-]+$/i.test(String(project_id))) {
+      return new Response(JSON.stringify({ error: 'bad ids' }), { status: 400, headers: CORS });
+    }
+    const [mine] = await pgGet('hub_project_task_comments', `select=id&id=eq.${encodeURIComponent(String(comment_id))}&task_id=eq.${task_id}&user_id=eq.${caller.id}`);
+    if (!mine) return new Response(JSON.stringify({ error: 'Not allowed' }), { status: 403, headers: CORS });
+    const author_id = caller.id;
+    const [me] = await pgGet('hub_users', `select=full_name&id=eq.${caller.id}`);
+    const author_name: string = me?.full_name ?? 'Someone';
 
     if (!body || typeof body !== 'string') {
       return new Response(JSON.stringify({ ok: true, skipped: 'no body' }), { headers: CORS });

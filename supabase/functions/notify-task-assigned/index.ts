@@ -1,3 +1,4 @@
+import { adminClient, getCaller, authErrorResponse } from '../_shared/requireCaller.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { hasPush } from '../_shared/push.ts';
 
@@ -26,14 +27,24 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
 
   try {
-    const { task_id, task_title, project_id, project_name, assigned_to_id, assigned_to_ids, assigned_by_name } = await req.json();
+    const { task_id, task_title, project_id, project_name, assigned_to_id, assigned_to_ids } = await req.json();
     const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
+
+    // The assigner is whoever is signed in. Only people actually on the task
+    // are notified, and never the assigner themselves.
+    let caller;
+    try { caller = await getCaller(req, adminClient()); }
+    catch (e) { const r = authErrorResponse(e, cors); if (r) return r; throw e; }
+    const { data: me } = await supabase.from('hub_users').select('full_name').eq('id', caller.id).maybeSingle();
+    const assigned_by_name = me?.full_name ?? 'Someone';
+    const { data: taskRow } = await supabase.from('hub_project_tasks').select('assigned_to, assignee_ids').eq('id', task_id).maybeSingle();
+    const onTask = new Set<string>([...(taskRow?.assignee_ids ?? []), ...(taskRow?.assigned_to ? [taskRow.assigned_to] : [])]);
     const normalizedAssigneeIds = [...new Set(
       [
         ...(Array.isArray(assigned_to_ids) ? assigned_to_ids : []),
         assigned_to_id,
       ].filter(Boolean)
-    )];
+    )].filter((id) => onTask.has(id) && id !== caller.id);
 
     if (normalizedAssigneeIds.length === 0) {
       return new Response(JSON.stringify({ ok: true, skipped: 'no assignees' }), { headers: cors });

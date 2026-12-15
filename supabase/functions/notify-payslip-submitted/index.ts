@@ -1,3 +1,4 @@
+import { adminClient, getCaller, authErrorResponse } from '../_shared/requireCaller.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { teamPayslipEmail } from './email.ts';
 
@@ -137,6 +138,14 @@ Deno.serve(async (req) => {
   try {
     const { payout_id, type } = await req.json();
     if (!payout_id) return new Response(JSON.stringify({ error: 'payout_id required' }), { status: 400, headers: cors });
+
+    let caller;
+    try { caller = await getCaller(req, adminClient()); }
+    catch (e) { const r = authErrorResponse(e, cors); if (r) return r; throw e; }
+    const { data: owned } = await adminClient().from('hub_payouts').select('contractor_id').eq('id', payout_id).maybeSingle();
+    if (!owned || (owned.contractor_id !== caller.id && !['owner', 'admin', 'hr'].includes(caller.role))) {
+      return new Response(JSON.stringify({ error: 'Not allowed' }), { status: 403, headers: cors });
+    }
 
     const notifType = type === 'dispute' ? 'dispute' : 'submitted';
     const payout_id_str = String(payout_id);

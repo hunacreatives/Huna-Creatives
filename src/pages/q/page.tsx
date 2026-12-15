@@ -98,7 +98,7 @@ export default function PublicQuestionnairePage() {
           mimeType: file.type || 'application/octet-stream',
           base64Content: base64,
           type: 'questionnaire_moodboard',
-          meta: { client_name: q?.client_name ?? 'Unknown' },
+          meta: { client_name: q?.client_name ?? 'Unknown', questionnaire_token: token },
         },
       });
       if (error || data?.error) throw new Error(error?.message ?? data?.error);

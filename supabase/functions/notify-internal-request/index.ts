@@ -1,3 +1,4 @@
+import { adminClient, getCaller, authErrorResponse } from '../_shared/requireCaller.ts';
 const SLACK_BOT_TOKEN = Deno.env.get('SLACK_BOT_TOKEN')!;
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')!;
 const NOTIFY_USERS = ['U091BL9PQ77', 'U0838LWSY4E']; // Abigail, Francis
@@ -75,7 +76,26 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
 
   try {
-    const { type, contractor_name, detail, notes } = await req.json();
+    const body = await req.json();
+    const { type } = body;
+
+    // Employees report their own requests; payment_verified comes from the
+    // owner's invoice log. The name is the signed-in account's, not the body's.
+    const db = adminClient();
+    let caller;
+    try { caller = await getCaller(req, db); }
+    catch (e) { const r = authErrorResponse(e, cors); if (r) return r; throw e; }
+    const EMPLOYEE_TYPES = ['doc_request', 'credential_request', 'contract_signed', 'overtime'];
+    const ADMIN_TYPES = ['payment_verified'];
+    const isAdmin = ['owner', 'admin', 'hr'].includes(caller.role);
+    if (!EMPLOYEE_TYPES.includes(type) && !(ADMIN_TYPES.includes(type) && isAdmin)) {
+      return new Response(JSON.stringify({ error: 'Not allowed' }), { status: 403, headers: cors });
+    }
+    const esc = (v: unknown) => v == null ? v as null : String(v).slice(0, 500).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as Record<string, string>)[c]);
+    const { data: me } = await db.from('hub_users').select('full_name').eq('id', caller.id).maybeSingle();
+    const contractor_name = ADMIN_TYPES.includes(type) ? esc(body.contractor_name) : esc(me?.full_name ?? 'An employee');
+    const detail = esc(body.detail);
+    const notes = esc(body.notes);
     // type: 'doc_request' | 'credential_request'
 
     if (!type || !contractor_name) {

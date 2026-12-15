@@ -1,5 +1,6 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { getCaller, requireServiceRole, authErrorResponse } from '../_shared/requireCaller.ts';
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')!;
 const SLACK_BOT_TOKEN = Deno.env.get('SLACK_BOT_TOKEN')!;
@@ -99,7 +100,35 @@ serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
 
   try {
-    const { type, data } = await req.json();
+    const { type, data: rawData } = await req.json();
+    const json = (body: unknown, status: number) =>
+      new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
+
+    // Who may send what. Employees file leave/requests; HR forwards leave;
+    // daily jobs (service role) send overdue invoices and contract expiry.
+    // Names come from the signed-in account, never from the request body.
+    const EMPLOYEE_TYPES = ['time_off_submitted', 'request_submitted'];
+    const ADMIN_TYPES = ['time_off_forwarded'];
+    const SERVICE_TYPES = ['invoice_overdue', 'contract_expiring'];
+    let isService = false;
+    try { requireServiceRole(req); isService = true; } catch { /* a person */ }
+    const data: Record<string, any> = { ...(rawData ?? {}) };
+    if (!isService) {
+      let caller;
+      try { caller = await getCaller(req, supabase); }
+      catch (e) { const r = authErrorResponse(e, CORS); if (r) return r; throw e; }
+      const isAdmin = ['owner', 'admin', 'hr'].includes(caller.role);
+      if (SERVICE_TYPES.includes(type) || (ADMIN_TYPES.includes(type) && !isAdmin) || ![...EMPLOYEE_TYPES, ...ADMIN_TYPES].includes(type)) {
+        return json({ error: 'Not allowed' }, 403);
+      }
+      const { data: me } = await supabase.from('hub_users').select('full_name').eq('id', caller.id).maybeSingle();
+      if (EMPLOYEE_TYPES.includes(type)) data.contractor_name = me?.full_name ?? 'An employee';
+      if (type === 'time_off_forwarded') data.forwarded_by = me?.full_name ?? 'HR';
+    }
+    // Everything below goes into email HTML / Slack / push: escape text fields.
+    for (const k of Object.keys(data)) {
+      if (typeof data[k] === 'string') data[k] = data[k].replace(/[&<>"]/g, (c: string) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as Record<string, string>)[c]);
+    }
     const admins = await getAdminEmails();
 
     if (type === 'time_off_submitted') {
@@ -113,7 +142,7 @@ serve(async (req) => {
           <div style="background:#f9fafb;border-radius:8px;padding:14px;margin-bottom:16px">
             <div style="display:flex;justify-content:space-between;margin-bottom:8px"><span style="color:#6b7280;font-size:13px">Dates</span><span style="font-size:13px;font-weight:600;color:#111827">${start_date}${start_date !== end_date ? ` – ${end_date}` : ''}</span></div>
             <div style="display:flex;justify-content:space-between"><span style="color:#6b7280;font-size:13px">Duration</span><span style="font-size:13px;font-weight:600;color:#111827">${days} day${days !== 1 ? 's' : ''}</span></div>
-            ${reason ? `<p style="margin:10px 0 0;font-size:13px;color:#6b7280">${String(reason).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as Record<string, string>)[c])}</p>` : ''}
+            ${reason ? `<p style="margin:10px 0 0;font-size:13px;color:#6b7280">${reason}</p>` : ''}
           </div>
           <a href="https://hunacreatives.com/hub/admin/timeoff" style="display:inline-block;background:#FF6B35;color:#fff;padding:10px 20px;border-radius:8px;font-size:13px;font-weight:600;text-decoration:none">Review Request →</a>`
         )
@@ -134,12 +163,6 @@ serve(async (req) => {
         'https://hunacreatives.com/hub/admin/requests?tab=timeoff',
         ['owner'],
       );
-    }
-
-    if (type === 'overtime') {
-      const { contractor_name, hours, date } = data;
-      await slackDmAdmins(`⏱ Overtime logged — ${contractor_name}`, actionBlocks(`⏱ *Overtime logged*\n*${contractor_name}* logged ${hours}h overtime on ${date}.`, 'Review →', 'https://www.hunacreatives.com/hub/admin/attendance'));
-      await pushToAdmins('Overtime logged', `${contractor_name} logged ${hours}h overtime on ${date}.`, 'https://hunacreatives.com/hub/admin/attendance');
     }
 
     if (type === 'request_submitted') {

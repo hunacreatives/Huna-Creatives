@@ -1,3 +1,4 @@
+import { adminClient, getCaller, authErrorResponse } from '../_shared/requireCaller.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { signedCopyEmail } from './email.ts';
 
@@ -134,6 +135,14 @@ Deno.serve(async (req) => {
   try {
     const { assignment_id } = await req.json();
     if (!assignment_id) return new Response(JSON.stringify({ error: 'assignment_id required' }), { status: 400, headers: cors });
+
+    let caller;
+    try { caller = await getCaller(req, adminClient()); }
+    catch (e) { const r = authErrorResponse(e, cors); if (r) return r; throw e; }
+    const { data: owned } = await adminClient().from('hub_sign_assignments').select('contractor_id').eq('id', assignment_id).maybeSingle();
+    if (!owned || (owned.contractor_id !== caller.id && !['owner', 'admin', 'hr'].includes(caller.role))) {
+      return new Response(JSON.stringify({ error: 'Not allowed' }), { status: 403, headers: cors });
+    }
 
     // @ts-ignore
     EdgeRuntime.waitUntil(run(assignment_id));

@@ -1067,13 +1067,14 @@ export default function TaskDetailPanel({
   const deleteComment = async (commentId: number) => {
     if (isDemo) { setComments(prev => prev.filter(c => c.id !== commentId)); return; }
     const comment = comments.find(c => c.id === commentId);
+    // Drive files first: the server checks them against the comment, so the row must still exist.
+    const urls = comment?.attachments?.length ? comment.attachments.map(a => a.url) : (comment?.attachment_url ? [comment.attachment_url] : []);
+    await Promise.allSettled(urls.map((url) => {
+      const fileId = driveFileIdFromUrl(url);
+      return fileId ? supabase.functions.invoke('delete-from-drive', { body: { fileId, comment_id: commentId } }) : Promise.resolve();
+    }));
     await supabase.from('hub_project_task_comments').delete().eq('id', commentId);
     setComments(prev => prev.filter(c => c.id !== commentId));
-    const urls = comment?.attachments?.length ? comment.attachments.map(a => a.url) : (comment?.attachment_url ? [comment.attachment_url] : []);
-    for (const url of urls) {
-      const fileId = driveFileIdFromUrl(url);
-      if (fileId) supabase.functions.invoke('delete-from-drive', { body: { fileId } }).catch(console.error);
-    }
   };
 
   const toggleReaction = async (commentId: number, emoji: string) => {

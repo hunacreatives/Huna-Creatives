@@ -159,6 +159,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const signOut = async () => {
+    // Stop this device getting the signed-out person's pushes (shared phones/laptops).
+    // Best effort with a short timeout so sign-out never hangs.
+    try {
+      await Promise.race([
+        (async () => {
+          const reg = await navigator.serviceWorker?.getRegistration();
+          const sub = await reg?.pushManager.getSubscription();
+          if (sub) {
+            await supabase.from('hub_push_subscriptions').delete().eq('endpoint', sub.endpoint);
+            await sub.unsubscribe();
+          }
+        })(),
+        new Promise((resolve) => setTimeout(resolve, 2000)),
+      ]);
+    } catch (err) {
+      console.error('Push release on sign-out failed:', err);
+    }
     resetAuthState();
     await supabase.auth.signOut();
   };

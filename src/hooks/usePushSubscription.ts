@@ -39,10 +39,8 @@ export function usePushSubscription(userId: string | undefined) {
             });
           const json = sub.toJSON();
           if (json.endpoint && json.keys?.p256dh && json.keys?.auth) {
-            await supabase.from('hub_push_subscriptions').upsert(
-              { user_id: userId, endpoint: json.endpoint, p256dh: json.keys.p256dh, auth: json.keys.auth },
-              { onConflict: 'user_id,endpoint' }
-            );
+            // Claims this device for whoever is signed in now (one device = one person).
+            await supabase.rpc('claim_push_subscription', { p_endpoint: json.endpoint, p_p256dh: json.keys.p256dh, p_auth: json.keys.auth });
           }
         } catch (err) {
           console.error('Push re-sync failed:', err);
@@ -67,10 +65,8 @@ export function usePushSubscription(userId: string | undefined) {
       });
 
       const json = sub.toJSON();
-      await supabase.from('hub_push_subscriptions').upsert(
-        { user_id: userId, endpoint: json.endpoint!, p256dh: json.keys!.p256dh, auth: json.keys!.auth },
-        { onConflict: 'user_id,endpoint' }
-      );
+      const { error: claimErr } = await supabase.rpc('claim_push_subscription', { p_endpoint: json.endpoint!, p_p256dh: json.keys!.p256dh, p_auth: json.keys!.auth });
+      if (claimErr) throw claimErr;
 
       setStatus('subscribed');
       return true;

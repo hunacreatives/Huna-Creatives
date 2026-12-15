@@ -1,3 +1,4 @@
+import { adminClient, getCaller, requireServiceRole } from '../_shared/requireCaller.ts';
 const CORS = {
   'Access-Control-Allow-Origin': Deno.env.get('ALLOWED_ORIGIN') ?? '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -149,6 +150,29 @@ Deno.serve(async (req) => {
 
   try {
     const { filename, mimeType, base64Content, type, meta = {} } = await req.json();
+
+    // Who may upload what (anyone with the public key could write into payroll,
+    // agreement and invoice folders before):
+    //  - service role (other functions) and admins: any type
+    //  - signed-in employees: task attachments only
+    //  - anonymous: moodboard images on a live questionnaire link only
+    const deny = (msg: string, status = 403) =>
+      new Response(JSON.stringify({ error: msg }), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
+    let allowed = false;
+    try { requireServiceRole(req); allowed = true; } catch { /* not the service role */ }
+    if (!allowed) {
+      const db = adminClient();
+      let role: string | null = null;
+      try { role = (await getCaller(req, db)).role; } catch { /* anonymous */ }
+      if (role && ['owner', 'admin', 'hr'].includes(role)) allowed = true;
+      else if (role) allowed = type === 'task_attachment';
+      else if (type === 'questionnaire_moodboard' && meta?.questionnaire_token) {
+        const { data: q } = await db.from('hub_questionnaires').select('id, status')
+          .eq('token', String(meta.questionnaire_token)).maybeSingle();
+        allowed = !!q && q.status === 'sent';
+      }
+      if (!allowed) return deny(role ? 'Not allowed to upload this type' : 'Not authenticated', role ? 403 : 401);
+    }
 
     if (!filename || !mimeType || !base64Content || !type) {
       return new Response(JSON.stringify({ error: 'Missing required fields' }), {
