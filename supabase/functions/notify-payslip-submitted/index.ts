@@ -1,3 +1,4 @@
+import { notifyStaff, staffEmails } from '../_shared/staff.ts';
 import { adminClient, getCaller, authErrorResponse } from '../_shared/requireCaller.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { teamPayslipEmail } from './email.ts';
@@ -7,8 +8,6 @@ const SLACK_BOT_TOKEN = Deno.env.get('SLACK_BOT_TOKEN')!;
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const FROM_EMAIL = 'payroll@hunacreatives.com';
-const NOTIFY_EMAILS = ['francisfielroble@gmail.com', 'duterteabigaile@gmail.com'];
-const ABIGAIL_SLACK_ID = 'U091BL9PQ77';
 
 const cors = {
   'Access-Control-Allow-Origin': Deno.env.get('ALLOWED_ORIGIN') ?? '*',
@@ -23,16 +22,6 @@ function fmt(val: number, currency = 'PHP') {
   return new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(val);
 }
 
-async function pushToAdmins(supabase: ReturnType<typeof createClient>, title: string, body: string, url?: string) {
-  const { data: admins } = await supabase.from('hub_users').select('id').in('role', ['admin', 'owner']).eq('status', 'active');
-  await Promise.all((admins ?? []).map((a: any) =>
-    fetch(`${SUPABASE_URL}/functions/v1/send-push`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${SUPABASE_SERVICE_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ user_id: a.id, title, body, url }),
-    }).catch(() => {})
-  ));
-}
 
 async function sendNotification(payout_id: string, type: 'submitted' | 'dispute' = 'submitted') {
   const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
@@ -83,53 +72,43 @@ async function sendNotification(payout_id: string, type: 'submitted' | 'dispute'
     return json;
   };
 
+  // Payslips are HR's queue: submissions go to admins (the owner already gets
+  // the fund-transfer request); disputes also go to the owner.
   if (type === 'dispute') {
-    if (SLACK_BOT_TOKEN) {
-      try {
-        const dm = await slackPost('conversations.open', { users: ABIGAIL_SLACK_ID });
-        await slackPost('chat.postMessage', {
-          channel: dm.channel.id,
-          text: `🚩 *Payslip disputed* — *${contractor.full_name}* has flagged their payslip for *${periodLabel}* (${fmt(payout.final_payout, currency)}). Review it here: ${payrollUrl}`,
-        });
-      } catch (slackErr) {
-        console.error('Slack DM failed (dispute notification):', slackErr);
-      }
-    }
-    await pushToAdmins(supabase, 'Payslip disputed', `${contractor.full_name} has flagged their payslip for ${periodLabel}. Review needed.`, payrollUrl);
+    await notifyStaff(supabase, {
+      roles: ['owner', 'admin'],
+      title: 'Payslip disputed',
+      body: `${contractor.full_name} has flagged their payslip for ${periodLabel}. Review needed.`,
+      url: '/hub/admin/payroll',
+      slackText: `🚩 *Payslip disputed* — *${contractor.full_name}* has flagged their payslip for *${periodLabel}* (${fmt(payout.final_payout, currency)}). ${payrollUrl}`,
+    });
     return;
   }
 
-  // type === 'submitted': notify admins
-  await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { 'Authorization': `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      from: `Huna Creatives Payroll <${FROM_EMAIL}>`,
-      // Only contact@ is a real mailbox; replies to the sender address would bounce.
-      reply_to: 'contact@hunacreatives.com',
-      to: NOTIFY_EMAILS,
-      subject: `Payslip Submitted — ${contractor.full_name} | ${periodLabel}`,
-      html,
-    }),
-  });
-
+  const to = await staffEmails(supabase, ['admin']);
+  if (to.length) {
+    await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        from: `Huna Creatives Payroll <${FROM_EMAIL}>`,
+        // Only contact@ is a real mailbox; replies to the sender address would bounce.
+        reply_to: 'contact@hunacreatives.com',
+        to,
+        subject: `Payslip Submitted — ${contractor.full_name} | ${periodLabel}`,
+        html,
+      }),
+    });
+  }
   // No email to the employee: they just submitted it in Sentro, and the
   // "Payment sent" email is the one they keep.
-
-  await pushToAdmins(supabase, 'Payslip submitted', `${contractor.full_name} submitted their payslip for ${periodLabel} (${fmt(payout.final_payout, currency)}). Review needed.`, payrollUrl);
-
-  // Slack DM to Abigail — isolated so email success is not masked
-  if (SLACK_BOT_TOKEN) {
-    try {
-      const dm = await slackPost('conversations.open', { users: ABIGAIL_SLACK_ID });
-      await slackPost('chat.postMessage', {
-        channel: dm.channel.id,
-        text: `💰 *Payslip submitted* — *${contractor.full_name}* has submitted their payslip for *${periodLabel}* (${fmt(payout.final_payout, currency)}). Review it here: ${payrollUrl}`,
-      });
-    } catch (slackErr) {
-      console.error('Slack DM failed (submit notification):', slackErr);
-    }
-  }
+  await notifyStaff(supabase, {
+    roles: ['admin'],
+    title: 'Payslip submitted',
+    body: `${contractor.full_name} submitted their payslip for ${periodLabel} (${fmt(payout.final_payout, currency)}). Review needed.`,
+    url: '/hub/admin/payroll',
+    slackText: `💰 *Payslip submitted* — *${contractor.full_name}* has submitted their payslip for *${periodLabel}* (${fmt(payout.final_payout, currency)}). ${payrollUrl}`,
+  });
 }
 
 Deno.serve(async (req) => {

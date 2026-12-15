@@ -1,12 +1,12 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { requireAdmin, adminClient, authErrorResponse } from '../_shared/requireCaller.ts';
+import { staffEmails } from '../_shared/staff.ts';
+import { hasPush } from '../_shared/push.ts';
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')!;
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const SLACK_BOT_TOKEN = Deno.env.get('SLACK_BOT_TOKEN')!;
-const OWNER_EMAIL = 'francisfielroble@gmail.com';
-const ADMIN_EMAIL = 'duterteabigaile@gmail.com';
 const FROM_EMAIL = 'payroll@hunacreatives.com';
 const PAYROLL_URL = 'https://www.hunacreatives.com/hub/admin/payroll';
 
@@ -58,7 +58,7 @@ async function sendNotification(batch_id: string, type: 'fund_request' | 'fund_a
   const total = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(batch.total_amount);
   const payrollUrl = PAYROLL_URL;
 
-  let to: string;
+  let to: string[];
   let subject: string;
   let heading: string;
   let subheading: string;
@@ -71,7 +71,7 @@ async function sendNotification(batch_id: string, type: 'fund_request' | 'fund_a
       const { data: u } = await supabase.from('hub_users').select('full_name').eq('id', batch.requested_by).single();
       if (u?.full_name) requestedBy = u.full_name;
     }
-    to = OWNER_EMAIL;
+    to = await staffEmails(supabase, ['owner'], callerId);
     subject = `Action Required: Fund Transfer ${batch.period_label} — ${total}`;
     heading = 'Fund Transfer Request';
     subheading = 'Your approval is needed';
@@ -83,7 +83,7 @@ async function sendNotification(batch_id: string, type: 'fund_request' | 'fund_a
       const { data: u } = await supabase.from('hub_users').select('full_name').eq('id', batch.approved_by).single();
       if (u?.full_name) approvedBy = u.full_name;
     }
-    to = ADMIN_EMAIL;
+    to = await staffEmails(supabase, ['admin'], callerId);
     subject = `Funds Approved — ${batch.period_label} | ${total}`;
     heading = 'Fund Transfer Approved';
     subheading = 'Proceed with employee payments';
@@ -140,18 +140,16 @@ async function sendNotification(batch_id: string, type: 'fund_request' | 'fund_a
 </body>
 </html>`;
 
-  console.log('Sending', type, 'notification to:', to);
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { 'Authorization': `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from: `Huna Creatives Payroll <${FROM_EMAIL}>`, reply_to: 'contact@hunacreatives.com', to, subject, html }),
-  });
-
-  const result = await res.json();
-  if (!res.ok) {
-    console.error('Resend error:', JSON.stringify(result));
-  } else {
-    console.log('Notification sent:', result.id);
+  if (to.length) {
+    console.log('Sending', type, 'notification to:', to);
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: `Huna Creatives Payroll <${FROM_EMAIL}>`, reply_to: 'contact@hunacreatives.com', to, subject, html }),
+    });
+    const result = await res.json();
+    if (!res.ok) console.error('Resend error:', JSON.stringify(result));
+    else console.log('Notification sent:', result.id);
   }
 
   // Slack DM to owner for fund_request
@@ -160,7 +158,7 @@ async function sendNotification(batch_id: string, type: 'fund_request' | 'fund_a
       const { data: owners } = await supabase.from('hub_users').select('id, slack_id').eq('role', 'owner').eq('status', 'active');
       for (const owner of owners ?? []) {
       if (owner.id === callerId) continue;
-      if (owner?.slack_id) {
+      if (owner?.slack_id && !(await hasPush(owner.id))) {
         const totalFmt = '₱' + (batch.total_amount as number).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         const contractorCount = batch.contractor_count;
         await slackDm(

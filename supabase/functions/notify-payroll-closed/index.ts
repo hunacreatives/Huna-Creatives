@@ -1,5 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { requireAdmin, adminClient, authErrorResponse } from '../_shared/requireCaller.ts';
+import { hasPush } from '../_shared/push.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -93,7 +94,7 @@ async function sendNotification(periodStart: string | null, batchId: string | nu
       headers: { Authorization: `Bearer ${SUPABASE_SERVICE_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ user_id: r.id, title: 'Payroll closed', body: message, url: '/hub/admin/payroll' }),
     }).catch(() => {});
-    if (r.slack_id && SLACK_BOT_TOKEN) {
+    if (r.slack_id && SLACK_BOT_TOKEN && !(await hasPush(r.id))) {
       try { await slackDm(r.slack_id, message); }
       catch (error) { console.error('notify-payroll-closed: failed to DM recipient', { id: r.id, error }); }
     }

@@ -1,3 +1,4 @@
+import { notifyStaff } from '../_shared/staff.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 const supabase = createClient(
@@ -6,7 +7,6 @@ const supabase = createClient(
 );
 
 const SLACK_BOT_TOKEN = Deno.env.get('SLACK_BOT_TOKEN')!;
-const NOTIFY_USERS = ['U091BL9PQ77', 'U0838LWSY4E']; // Abigail, Francis
 
 async function slackPost(path: string, body: object) {
   const res = await fetch(`https://slack.com/api/${path}`, {
@@ -20,25 +20,18 @@ async function slackPost(path: string, body: object) {
 async function notifySlack(clientName: string, projectName: string, channel: string, amount: number | null) {
   const fmt = (n: number) => '₱' + n.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const text = `💳 *Payment Proof Submitted*\n*${clientName}* sent proof for *${projectName}*${amount ? `\n> ${fmt(amount)} via ${channel}` : `\n> via ${channel}`}`;
-  await Promise.all(NOTIFY_USERS.map(async (userId) => {
-    const opened = await slackPost('conversations.open', { users: userId });
-    const dmChannel = opened.ok ? opened.channel?.id : userId;
-    await slackPost('chat.postMessage', {
-      channel: dmChannel,
-      blocks: [
-        { type: 'section', text: { type: 'mrkdwn', text } },
-        {
-          type: 'actions',
-          elements: [{
-            type: 'button',
-            text: { type: 'plain_text', text: 'Review Proof →', emoji: true },
-            url: 'https://hunacreatives.com/hub/admin/invoice-log',
-            style: 'primary',
-          }],
-        },
-      ],
-    });
-  }));
+  // Client money: the owner only (push; Slack if the app isn't installed).
+  await notifyStaff(supabase, {
+    roles: ['owner'],
+    title: 'Payment proof received',
+    body: `${clientName} · ${projectName}${amount ? ` · ${fmt(amount)}` : ''} via ${channel}`,
+    url: '/hub/admin/invoice-log',
+    slackText: text,
+    slackBlocks: [
+      { type: 'section', text: { type: 'mrkdwn', text } },
+      { type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: 'Review Proof →', emoji: true }, url: 'https://www.hunacreatives.com/hub/admin/invoice-log', style: 'primary' }] },
+    ],
+  });
 }
 
 async function uploadToDrive(file: File, clientName: string): Promise<string> {

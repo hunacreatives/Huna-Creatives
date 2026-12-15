@@ -1,5 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { requireServiceRole, authErrorResponse } from '../_shared/requireCaller.ts';
+import { notifyStaff } from '../_shared/staff.ts';
 
 const supabase = createClient(
   Deno.env.get('SUPABASE_URL')!,
@@ -8,7 +9,6 @@ const supabase = createClient(
 
 const SLACK_BOT_TOKEN = Deno.env.get('SLACK_BOT_TOKEN')!;
 const ADMIN_PROJECTS_URL = (Deno.env.get('HUB_BASE_URL') ?? 'https://hunacreatives.com') + '/hub/admin/projects';
-const NOTIFY_USERS = ['U091BL9PQ77', 'U0838LWSY4E']; // Abigail, Francis
 
 const cors = {
   'Access-Control-Allow-Origin': Deno.env.get('ALLOWED_ORIGIN') ?? '*',
@@ -31,24 +31,18 @@ async function slackPost(path: string, body: object) {
 async function notifySlack(client_name: string, project_name: string, amount_due: number | null) {
   const amountStr = amount_due ? ` · *${fmt(amount_due)}* due` : '';
   const text = `📧 *Payment reminder sent* to *${client_name}* for *${project_name}*${amountStr}.`;
-  await Promise.all(NOTIFY_USERS.map(async (userId) => {
-    const opened = await slackPost('conversations.open', { users: userId });
-    const channel = opened.ok ? opened.channel?.id : userId;
-    await slackPost('chat.postMessage', {
-      channel,
-      blocks: [
-        { type: 'section', text: { type: 'mrkdwn', text } },
-        {
-          type: 'actions',
-          elements: [{
-            type: 'button',
-            text: { type: 'plain_text', text: 'View Projects →', emoji: true },
-            url: ADMIN_PROJECTS_URL,
-          }],
-        },
-      ],
-    });
-  }));
+  // Client money: the owner only (push; Slack if the app isn't installed).
+  await notifyStaff(supabase, {
+    roles: ['owner'],
+    title: 'Payment reminder sent',
+    body: `${client_name} · ${project_name}${amount_due ? ` · ${fmt(amount_due)} due` : ''}`,
+    url: '/hub/admin/projects',
+    slackText: text,
+    slackBlocks: [
+      { type: 'section', text: { type: 'mrkdwn', text } },
+      { type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: 'View Projects →', emoji: true }, url: ADMIN_PROJECTS_URL }] },
+    ],
+  });
 }
 
 Deno.serve(async (req) => {

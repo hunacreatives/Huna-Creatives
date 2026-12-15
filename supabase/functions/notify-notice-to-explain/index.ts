@@ -1,3 +1,4 @@
+import { notifyStaff } from '../_shared/staff.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { DECISION_LABELS, fmtDay, noticeDecidedEmail, noticeSentEmail } from './email.ts';
 import { hasPush } from '../_shared/push.ts';
@@ -11,7 +12,6 @@ const SLACK_BOT_TOKEN = Deno.env.get('SLACK_BOT_TOKEN')!;
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const FROM_EMAIL = 'hr@hunacreatives.com';
-const ABIGAIL_SLACK_ID = 'U091BL9PQ77';
 const HUB_URL = 'https://www.hunacreatives.com/hub/contractor/payouts';
 const PAYROLL_URL = 'https://www.hunacreatives.com/hub/admin/payroll';
 
@@ -80,14 +80,13 @@ async function sendNotification(notice_id: string, event: NoticeEvent) {
   const dates = (notice.incidents ?? []).map((i: { date: string }) => fmtDay(i.date)).join(', ');
 
   if (event === 'reply') {
-    try {
-      await slackDm(ABIGAIL_SLACK_ID, `📝 *Notice to explain answered* — *${employee.full_name}* replied to the notice for *${label}* (${dates}). Review it and record a decision: ${PAYROLL_URL}`);
-    } catch (err) {
-      console.error('Slack DM failed (notice reply):', err);
-    }
-    const { data: admins } = await supabase.from('hub_users').select('id').in('role', ['admin', 'owner']).eq('status', 'active');
-    await Promise.all((admins ?? []).map((a: { id: string }) =>
-      sendPush(a.id, 'Notice to explain answered', `${employee.full_name} replied to the notice for ${label}.`, PAYROLL_URL)));
+    await notifyStaff(supabase, {
+      roles: ['owner', 'admin'],
+      title: 'Notice to explain answered',
+      body: `${employee.full_name} replied to the notice for ${label}.`,
+      url: PAYROLL_URL,
+      slackText: `📝 *Notice to explain answered* — *${employee.full_name}* replied to the notice for *${label}* (${dates}). Review it and record a decision: ${PAYROLL_URL}`,
+    });
     return;
   }
 

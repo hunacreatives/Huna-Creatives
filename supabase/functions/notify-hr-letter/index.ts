@@ -1,3 +1,4 @@
+import { notifyStaff } from '../_shared/staff.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { ADMIN_LETTER_URL, fmtDay, LETTER_URL, type Letter, letterCopyEmail, letterEmail, letterUpdateEmail } from './email.ts';
 import { hasPush } from '../_shared/push.ts';
@@ -12,7 +13,6 @@ const SLACK_BOT_TOKEN = Deno.env.get('SLACK_BOT_TOKEN')!;
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const FROM_EMAIL = 'hr@hunacreatives.com';
-const ABIGAIL_SLACK_ID = 'U091BL9PQ77';
 
 type LetterEvent = 'sent' | 'signed' | 'reply';
 
@@ -159,11 +159,6 @@ async function sendNotification(letter_id: string, event: LetterEvent) {
   }
 
   const verb = event === 'signed' ? 'signed' : 'replied to';
-  try {
-    await slackDm(ABIGAIL_SLACK_ID, `✍️ *${slackText(employee.full_name)}* ${verb} the letter *${slackText(l.subject)}*. ${ADMIN_LETTER_URL(l.id)}`);
-  } catch (err) {
-    console.error('Slack DM failed (letter update):', err);
-  }
 
   // HR and admins, not the owner: the owner hears through the CC email if copied.
   const { data: staff } = await supabase.from('hub_users').select('id').in('role', ['admin', 'hr']).eq('status', 'active');
@@ -173,8 +168,13 @@ async function sendNotification(letter_id: string, event: LetterEvent) {
       user_id: s.id, type: 'hr_letter', title, body, link: adminLink, read: false,
     })));
     if (error) console.error('Bell notification failed:', error);
-    await Promise.all(staff.map((s: { id: string }) => sendPush(s.id, title, body, ADMIN_LETTER_URL(l.id))));
   }
+  // Push to admins; Slack only for those without the app.
+  await notifyStaff(supabase, {
+    roles: ['admin'],
+    title, body, url: ADMIN_LETTER_URL(l.id),
+    slackText: `✍️ *${slackText(employee.full_name)}* ${verb} the letter *${slackText(l.subject)}*. ${ADMIN_LETTER_URL(l.id)}`,
+  });
 }
 
 Deno.serve(async (req) => {

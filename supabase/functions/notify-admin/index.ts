@@ -1,10 +1,10 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { getCaller, requireServiceRole, authErrorResponse } from '../_shared/requireCaller.ts';
+import { notifyStaff, staffEmails } from '../_shared/staff.ts';
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')!;
 const SLACK_BOT_TOKEN = Deno.env.get('SLACK_BOT_TOKEN')!;
-const ADMIN_SLACK_IDS = ['U091BL9PQ77', 'U0838LWSY4E'];
 const FROM = 'Sentro OS <noreply@hunacreatives.com>';
 const CORS = {
   'Access-Control-Allow-Origin': Deno.env.get('ALLOWED_ORIGIN') ?? '*',
@@ -34,39 +34,14 @@ function actionBlocks(text: string, buttonLabel: string, buttonUrl: string): obj
   ];
 }
 
-async function slackDmAdmins(text: string, blocks?: object[]) {
-  await Promise.all(ADMIN_SLACK_IDS.map(id => slackDm(id, text, blocks).catch(() => {})));
-}
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
 
-async function pushToAdmins(title: string, body: string, url?: string, roles: string[] = ['admin', 'owner']) {
-  const { data: admins } = await supabase.from('hub_users').select('id').in('role', roles).eq('status', 'active');
-  await Promise.all((admins ?? []).map((a: any) =>
-    fetch(`${SUPABASE_URL}/functions/v1/send-push`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${SUPABASE_SERVICE_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ user_id: a.id, title, body, url }),
-    }).catch(() => {})
-  ));
-}
 
-async function getOwnerEmails(): Promise<string[]> {
-  const { data } = await supabase.from('hub_users').select('email').eq('role', 'owner').eq('status', 'active');
-  return (data || []).map((u: any) => u.email).filter(Boolean);
-}
 
-async function getAdminEmails(): Promise<string[]> {
-  const { data } = await supabase
-    .from('hub_users')
-    .select('email')
-    .in('role', ['admin', 'owner', 'hr'])
-    .eq('status', 'active');
-  return (data || []).map((u: any) => u.email).filter(Boolean);
-}
 
 async function sendEmail(to: string[], subject: string, html: string) {
   if (to.length === 0) return;
@@ -113,10 +88,12 @@ serve(async (req) => {
     let isService = false;
     try { requireServiceRole(req); isService = true; } catch { /* a person */ }
     const data: Record<string, any> = { ...(rawData ?? {}) };
+    let actorId: string | null = null;  // left out of the alert (no notifying yourself)
     if (!isService) {
       let caller;
       try { caller = await getCaller(req, supabase); }
       catch (e) { const r = authErrorResponse(e, CORS); if (r) return r; throw e; }
+      actorId = caller.id;
       const isAdmin = ['owner', 'admin', 'hr'].includes(caller.role);
       if (SERVICE_TYPES.includes(type) || (ADMIN_TYPES.includes(type) && !isAdmin) || ![...EMPLOYEE_TYPES, ...ADMIN_TYPES].includes(type)) {
         return json({ error: 'Not allowed' }, 403);
@@ -129,7 +106,7 @@ serve(async (req) => {
     for (const k of Object.keys(data)) {
       if (typeof data[k] === 'string') data[k] = data[k].replace(/[&<>"]/g, (c: string) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as Record<string, string>)[c]);
     }
-    const admins = await getAdminEmails();
+    const admins = await staffEmails(supabase, ['owner', 'admin'], actorId);
 
     if (type === 'time_off_submitted') {
       const { contractor_name, leave_type, start_date, end_date, days, reason } = data;
@@ -148,8 +125,7 @@ serve(async (req) => {
         )
       );
       const daysText = days ? ` (${days} day${days !== 1 ? 's' : ''})` : '';
-      await slackDmAdmins(`📅 Leave request — ${contractor_name}`, actionBlocks(`📅 *Leave request*\n*${contractor_name}* is requesting ${leave_type} from ${start_date} to ${end_date}${daysText}.${reason ? `\n> _${reason}_` : ''}`, 'Review request →', 'https://www.hunacreatives.com/hub/admin/timeoff'));
-      await pushToAdmins('Leave request', `${contractor_name} is requesting ${leave_type} from ${start_date} to ${end_date}.`, 'https://hunacreatives.com/hub/admin/timeoff');
+      await notifyStaff(supabase, { roles: ['owner', 'admin'], excludeId: actorId, title: 'Leave request', body: `${contractor_name} is requesting ${leave_type} from ${start_date} to ${end_date}.`, url: '/hub/admin/requests?tab=timeoff', slackText: `📅 Leave request — ${contractor_name}`, slackBlocks: actionBlocks(`📅 *Leave request*\n*${contractor_name}* is requesting ${leave_type} from ${start_date} to ${end_date}${daysText}.${reason ? `\n> _${reason}_` : ''}`, 'Review request →', 'https://www.hunacreatives.com/hub/admin/requests?tab=timeoff') });
     }
 
     if (type === 'time_off_forwarded') {
@@ -157,12 +133,12 @@ serve(async (req) => {
       // owner's bell also lists forwarded requests.
       const { contractor_name, leave_type, start_date, end_date, forwarded_by } = data;
       const range = start_date === end_date ? start_date : `${start_date} to ${end_date}`;
-      await pushToAdmins(
-        'Leave needs your decision',
-        `${forwarded_by ?? 'HR'} forwarded ${contractor_name}'s ${leave_type} request (${range}).`,
-        'https://hunacreatives.com/hub/admin/requests?tab=timeoff',
-        ['owner'],
-      );
+      await notifyStaff(supabase, {
+        roles: ['owner'], excludeId: actorId,
+        title: 'Leave needs your decision',
+        body: `${forwarded_by ?? 'HR'} forwarded ${contractor_name}'s ${leave_type} request (${range}).`,
+        url: '/hub/admin/requests?tab=timeoff',
+      });
     }
 
     if (type === 'request_submitted') {
@@ -179,7 +155,7 @@ serve(async (req) => {
           <a href="https://hunacreatives.com/hub/admin/requests" style="display:inline-block;background:#FF6B35;color:#fff;padding:10px 20px;border-radius:8px;font-size:13px;font-weight:600;text-decoration:none">Review Request →</a>`
         )
       );
-      await pushToAdmins('New request submitted', `${contractor_name} submitted a new ${request_type} request: ${title}`, 'https://hunacreatives.com/hub/admin/requests');
+      await notifyStaff(supabase, { roles: ['owner', 'admin'], excludeId: actorId, title: 'New request submitted', body: `${contractor_name} submitted a new ${request_type} request: ${title}`, url: '/hub/admin/requests' });
     }
 
     if (type === 'invoice_overdue') {
@@ -190,7 +166,7 @@ serve(async (req) => {
       ).join('');
       // Client money is owner-only (invoice log is an owner page): email + push the owner, one digest.
       await sendEmail(
-        await getOwnerEmails(),
+        await staffEmails(supabase, ['owner']),
         `${invoices.length} overdue invoice${invoices.length > 1 ? 's' : ''}`,
         baseTemplate(
           `${invoices.length} Overdue Invoice${invoices.length > 1 ? 's' : ''}`,
@@ -198,7 +174,7 @@ serve(async (req) => {
           <a href="https://hunacreatives.com/hub/admin/invoice-log" style="display:inline-block;background:#FF6B35;color:#fff;padding:10px 20px;border-radius:8px;font-size:13px;font-weight:600;text-decoration:none">View Invoice Log →</a>`
         )
       );
-      await pushToAdmins('Overdue invoices', invoices.length === 1 ? `#${invoices[0].invoice_number} · ${invoices[0].client_name} is ${invoices[0].days_overdue} days past due.` : `${invoices.length} invoices are past due. Review needed.`, 'https://hunacreatives.com/hub/admin/invoice-log', ['owner']);
+      await notifyStaff(supabase, { roles: ['owner'], title: 'Overdue invoices', body: invoices.length === 1 ? `#${invoices[0].invoice_number} · ${invoices[0].client_name} is ${invoices[0].days_overdue} days past due.` : `${invoices.length} invoices are past due. Review needed.`, url: '/hub/admin/invoice-log' });
     }
 
     if (type === 'contract_expiring') {
@@ -216,10 +192,14 @@ serve(async (req) => {
           <a href="https://hunacreatives.com/hub/admin/contractors" style="display:inline-block;background:#FF6B35;color:#fff;padding:10px 20px;border-radius:8px;font-size:13px;font-weight:600;text-decoration:none">View Contractors →</a>`
         )
       );
-      for (const c of contractors) {
-        await slackDmAdmins(`📋 Contract expiring soon — ${c.full_name}`, actionBlocks(`📋 *Contract expiring soon*\n*${c.full_name}*'s contract expires in ${c.days_until} days.`, 'Review →', 'https://www.hunacreatives.com/hub/admin/contractors'));
-      }
-      await pushToAdmins('Contracts expiring soon', `${contractors.length} contract${contractors.length > 1 ? 's are' : ' is'} expiring soon. Review needed.`, 'https://hunacreatives.com/hub/admin/contractors');
+      // One digest (it used to send one Slack DM per expiring contract).
+      await notifyStaff(supabase, {
+        roles: ['owner', 'admin'],
+        title: 'Contracts expiring soon',
+        body: contractors.map(c => `${c.full_name} (${c.days_until === 0 ? 'today' : `${c.days_until}d`})`).join(', '),
+        url: '/hub/admin/contractors',
+        slackText: `📋 Contracts expiring soon: ${contractors.map(c => `${c.full_name} in ${c.days_until} days`).join('; ')}`,
+      });
     }
 
     return new Response(JSON.stringify({ sent: true }), { headers: { ...CORS, 'Content-Type': 'application/json' } });

@@ -1,17 +1,18 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { hasPush } from '../_shared/push.ts';
 import { requireAdmin, adminClient, authErrorResponse } from '../_shared/requireCaller.ts';
+import { staffEmails } from '../_shared/staff.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const SLACK_BOT_TOKEN = Deno.env.get('SLACK_BOT_TOKEN');
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')!;
-const NOTIFY_EMAILS = ['duterteabigaile@gmail.com', 'francisfielroble@gmail.com']; // Abigail, Francis
 const FROM_EMAIL = 'Sentro OS <noreply@hunacreatives.com>';
 const OT_URL = 'https://www.hunacreatives.com/hub/contractor/my-requests?tab=overtime';
 const ADMIN_OT_URL = 'https://www.hunacreatives.com/hub/admin/attendance';
 
-async function sendOvertimeApprovedEmail(contractor_name: string, hours: number, dateLabel: string) {
+async function sendOvertimeApprovedEmail(to: string[], contractor_name: string, hours: number, dateLabel: string) {
+  if (!to.length) return;
   if (!RESEND_API_KEY) return;
   await fetch('https://api.resend.com/emails', {
     method: 'POST',
@@ -20,7 +21,7 @@ async function sendOvertimeApprovedEmail(contractor_name: string, hours: number,
       from: FROM_EMAIL,
       // Only contact@ is a real mailbox; replies to the sender address would bounce.
       reply_to: 'contact@hunacreatives.com',
-      to: NOTIFY_EMAILS,
+      to,
       subject: `Overtime Approved: ${contractor_name}`,
       html: `<!DOCTYPE html><html><body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#f9fafb;padding:32px;margin:0">
 <div style="max-width:480px;margin:0 auto;background:#fff;border-radius:12px;overflow:hidden;border:1px solid #e5e7eb">
@@ -54,7 +55,8 @@ async function sendPush(user_id: string, title: string, body: string, url?: stri
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   // Admin-only: called from hub admin pages with the signed-in admin's session.
-  try { await requireAdmin(req, adminClient()); }
+  let caller;
+  try { caller = await requireAdmin(req, adminClient()); }
   catch (e) { const r = authErrorResponse(e, cors); if (r) return r; throw e; }
 
   try {
@@ -128,7 +130,8 @@ Deno.serve(async (req) => {
     await sendPush(contractor_id, notifTitle, notifBody, OT_URL);
 
     if (approved) {
-      await sendOvertimeApprovedEmail(user?.full_name || 'A contractor', hours, dateLabel);
+      // FYI to the other admins/owner, not to whoever approved it.
+      await sendOvertimeApprovedEmail(await staffEmails(adminClient(), ['owner', 'admin'], caller.id), user?.full_name || 'An employee', hours, dateLabel);
     }
 
     return new Response(JSON.stringify({ ok: true }), { headers: cors });

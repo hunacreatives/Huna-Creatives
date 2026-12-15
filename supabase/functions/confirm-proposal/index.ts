@@ -1,9 +1,10 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { proposalConfirmedEmail } from './email.ts';
+import { adminClient } from '../_shared/requireCaller.ts';
+import { notifyStaff } from '../_shared/staff.ts';
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')!;
 const SLACK_BOT_TOKEN = Deno.env.get('SLACK_BOT_TOKEN')!;
-const ADMIN_SLACK_IDS = ['U091BL9PQ77', 'U0838LWSY4E'];
 const FROM = 'Huna Creatives <noreply@hunacreatives.com>';
 
 const CORS = {
@@ -48,7 +49,7 @@ serve(async (req) => {
         }],
       },
     ];
-    await Promise.all(ADMIN_SLACK_IDS.map(id => slackDm(id, slackText, blocks).catch(() => {})));
+    await notifyStaff(adminClient(), { roles: ['owner'], title: 'Proposal confirmed', body: `${clientName} confirmed the ${proposalName} proposal.`, slackText, slackBlocks: blocks });
 
     // Email to Huna Creatives
     await fetch('https://api.resend.com/emails', {

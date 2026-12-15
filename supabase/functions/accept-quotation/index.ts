@@ -10,11 +10,11 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { renderQuotePdf, computeQuoteTotals, fmtMoney, QuoteRecord } from '../_shared/quotationTemplate.ts';
 import { QUESTIONNAIRE_TEMPLATES } from '../_shared/questionnaireTemplates.ts';
 import { nextStepsEmail, teamDecisionEmail } from './email.ts';
+import { notifyStaff } from '../_shared/staff.ts';
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')!;
 const SLACK_BOT_TOKEN = Deno.env.get('SLACK_BOT_TOKEN') ?? '';
 const PDFSHIFT_API_KEY = Deno.env.get('PDFSHIFT_API_KEY') ?? '';
-const ADMIN_SLACK_IDS = ['U091BL9PQ77', 'U0838LWSY4E'];
 const FROM_EMAIL = 'Huna Creatives <contact@hunacreatives.com>';
 const TEAM_EMAIL = 'contact@hunacreatives.com';
 const HUB = 'https://www.hunacreatives.com';
@@ -24,6 +24,7 @@ const SITE = 'https://www.hunacreatives.com';
 // client the form is coming separately.
 const PROJECT_FORM_URL = '';
 
+const plainText = (t: string) => t.replace(/<[^|>]*\|([^>]*)>/g, '$1').replace(/[*_]/g, '').replace(/\n> ?/g, ' — ').replace(/\n+/g, ' ').trim();
 const supabase = createClient(
   Deno.env.get('SUPABASE_URL')!,
   Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
@@ -148,7 +149,8 @@ Deno.serve(async (req) => {
         }],
       },
     ];
-    await Promise.all(ADMIN_SLACK_IDS.map((id) => slackDm(id, slackText, blocks).catch(() => {})));
+    // Sales/client money: the owner only (push; Slack if the app isn't installed).
+    await notifyStaff(supabase, { roles: ['owner'], title: accepted ? 'Quotation accepted' : 'Quotation declined', body: plainText(slackText), url: `/hub/admin/proposals/${quote.id}`, slackText, slackBlocks: blocks });
 
     await fetch('https://api.resend.com/emails', {
       method: 'POST',

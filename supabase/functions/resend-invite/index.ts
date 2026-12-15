@@ -1,12 +1,12 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { requireAdmin, authErrorResponse } from '../_shared/requireCaller.ts';
+import { notifyStaff } from '../_shared/staff.ts';
 import { inviteEmail } from '../_shared/employeeEmails.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')!;
 const SLACK_BOT_TOKEN = Deno.env.get('SLACK_BOT_TOKEN')!;
-const ADMIN_SLACK_IDS = ['U091BL9PQ77', 'U0838LWSY4E'];
 const FROM_EMAIL = 'onboarding@hunacreatives.com';
 
 async function slackDm(userId: string, text: string, blocks: object[]) {
@@ -40,7 +40,7 @@ Deno.serve(async (req) => {
 
     // Generates a working login link for an arbitrary account, so the caller
     // must be verified before any of it runs.
-    await requireAdmin(req, supabase);
+    const caller = await requireAdmin(req, supabase);
 
     const { contractor_id } = await req.json();
     if (!contractor_id) {
@@ -111,7 +111,7 @@ Deno.serve(async (req) => {
         { type: 'section', text: { type: 'mrkdwn', text: `👋 *New team member added*\n*${full_name}* has been invited to Sentro Hub as an employee.\nThey'll receive a login link by email.` } },
         { type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: 'View profile →', emoji: true }, url: 'https://www.hunacreatives.com/hub/admin/contractors', style: 'primary' }] },
       ];
-      await Promise.all(ADMIN_SLACK_IDS.map(id => slackDm(id, `${full_name} has been invited as an employee.`, slackBlocks).catch(() => {})));
+      await notifyStaff(supabase, { roles: ['owner', 'admin'], excludeId: caller.id, title: 'New team member invited', body: `${full_name} has been invited as an employee.`, url: '/hub/admin/contractors', slackText: `${full_name} has been invited as an employee.`, slackBlocks });
     }
 
     return new Response(JSON.stringify({ ok: true }), { headers: cors });

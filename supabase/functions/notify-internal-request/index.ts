@@ -1,8 +1,7 @@
 import { adminClient, getCaller, authErrorResponse } from '../_shared/requireCaller.ts';
+import { notifyStaff, staffEmails, slackBlocks } from '../_shared/staff.ts';
 const SLACK_BOT_TOKEN = Deno.env.get('SLACK_BOT_TOKEN')!;
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')!;
-const NOTIFY_USERS = ['U091BL9PQ77', 'U0838LWSY4E']; // Abigail, Francis
-const NOTIFY_EMAILS = ['duterteabigaile@gmail.com', 'francisfielroble@gmail.com']; // Abigail, Francis
 const FROM_EMAIL = 'Sentro OS <noreply@hunacreatives.com>';
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -22,7 +21,8 @@ async function slackPost(path: string, body: object) {
   return res.json();
 }
 
-async function sendOvertimeSubmittedEmail(contractor_name: string, detail: string, notes: string | null, url: string) {
+async function sendOvertimeSubmittedEmail(to: string[], contractor_name: string, detail: string, notes: string | null, url: string) {
+  if (!to.length) return;
   if (!RESEND_API_KEY) return;
   await fetch('https://api.resend.com/emails', {
     method: 'POST',
@@ -31,7 +31,7 @@ async function sendOvertimeSubmittedEmail(contractor_name: string, detail: strin
       from: FROM_EMAIL,
       // Only contact@ is a real mailbox; replies to the sender address would bounce.
       reply_to: 'contact@hunacreatives.com',
-      to: NOTIFY_EMAILS,
+      to,
       subject: `Overtime Request: ${contractor_name}`,
       html: `<!DOCTYPE html><html><body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#f9fafb;padding:32px;margin:0">
 <div style="max-width:480px;margin:0 auto;background:#fff;border-radius:12px;overflow:hidden;border:1px solid #e5e7eb">
@@ -50,27 +50,6 @@ async function sendOvertimeSubmittedEmail(contractor_name: string, detail: strin
   }).catch(() => {});
 }
 
-async function pushToHubAdmins(title: string, body: string, url: string) {
-  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return;
-
-  const usersRes = await fetch(`${SUPABASE_URL}/rest/v1/hub_users?select=id&status=eq.active&role=in.(owner,admin,hr)`, {
-    headers: {
-      apikey: SUPABASE_SERVICE_ROLE_KEY,
-      Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-    },
-  }).catch(() => null);
-
-  const users = usersRes?.ok ? await usersRes.json().catch(() => []) : [];
-  await Promise.all(
-    (users ?? []).map((user: { id: string }) =>
-      fetch(`${SUPABASE_URL}/functions/v1/send-push`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: user.id, title, body, url }),
-      }).catch(() => {})
-    )
-  );
-}
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
@@ -117,32 +96,19 @@ Deno.serve(async (req) => {
       ? `${contractor_name}: ${detail}`
       : `${contractor_name} sent a ${label.toLowerCase()}.`;
 
-    await Promise.all(NOTIFY_USERS.map(async (userId) => {
-      const opened = await slackPost('conversations.open', { users: userId });
-      const channel = opened.ok ? opened.channel?.id : userId;
-      await slackPost('chat.postMessage', {
-        channel,
-        blocks: [
-          { type: 'section', text: { type: 'mrkdwn', text } },
-          {
-            type: 'actions',
-            elements: [
-              {
-                type: 'button',
-                text: { type: 'plain_text', text: btnLabel, emoji: true },
-                url,
-                style: 'primary',
-              },
-            ],
-          },
-        ],
-      });
-    }));
-
-    await pushToHubAdmins(pushTitle, pushBody, url);
+    // Contract signatures and client payments go to the owner (their pages are
+    // owner-only); employee requests to owner + admins. Not to whoever sent it.
+    const roles: ('owner' | 'admin')[] = type === 'contract_signed' || type === 'payment_verified' ? ['owner'] : ['owner', 'admin'];
+    const pushUrl = url.replace(/^https:\/\/(www\.)?hunacreatives\.com/, '');
+    await notifyStaff(db, {
+      roles, excludeId: caller.id,
+      title: pushTitle, body: pushBody, url: pushUrl,
+      slackText: `${label} from ${contractor_name}`,
+      slackBlocks: slackBlocks(text, btnLabel, url),
+    });
 
     if (type === 'overtime') {
-      await sendOvertimeSubmittedEmail(contractor_name, detail, notes, url);
+      await sendOvertimeSubmittedEmail(await staffEmails(db, ['owner', 'admin'], caller.id), contractor_name, detail, notes, url);
     }
 
     return new Response(JSON.stringify({ ok: true }), { headers: cors });
