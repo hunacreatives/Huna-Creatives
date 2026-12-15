@@ -1,4 +1,4 @@
-import { adminClient, requireAdminOrService, authErrorResponse } from '../_shared/requireCaller.ts';
+import { adminClient, requireAdminOrService, getCaller, authErrorResponse } from '../_shared/requireCaller.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -76,11 +76,34 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
 
   const db = adminClient();
+  const payload = await req.json().catch(() => ({}));
+
+  // Employee commented on an announcement: push the person who posted it.
+  // Any signed-in user may call this, but only for their own fresh comment.
+  if (payload.comment_id) {
+    try {
+      const caller = await getCaller(req, db);
+      const { data: c } = await db
+        .from('hub_announcement_comments')
+        .select('id, user_id, created_at, hub_users(full_name), hub_announcements(id, title, posted_by)')
+        .eq('id', payload.comment_id)
+        .maybeSingle();
+      const ann = (c as any)?.hub_announcements;
+      const fresh = c && Date.now() - new Date(c.created_at).getTime() < 5 * 60 * 1000;
+      if (!c || c.user_id !== caller.id || !fresh || !ann?.posted_by || ann.posted_by === caller.id) {
+        return new Response(JSON.stringify({ ok: true, skipped: true }), { headers: cors });
+      }
+      const name = (c as any).hub_users?.full_name ?? 'An employee';
+      await pushTo(ann.posted_by, 'New comment on your announcement', `${name} commented on "${ann.title}"`, '/hub/admin/announcements');
+      return new Response(JSON.stringify({ ok: true }), { headers: cors });
+    } catch (e) { const r = authErrorResponse(e, cors); if (r) return r; throw e; }
+  }
+
   try { await requireAdminOrService(req, db); }
   catch (e) { const r = authErrorResponse(e, cors); if (r) return r; throw e; }
 
   try {
-    const { announcement_id, slack = true } = await req.json();
+    const { announcement_id, slack = true } = payload;
     if (!announcement_id) {
       return new Response(JSON.stringify({ error: 'announcement_id required' }), { status: 400, headers: cors });
     }

@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { requireAdmin, adminClient, authErrorResponse } from '../_shared/requireCaller.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': Deno.env.get('ALLOWED_ORIGIN') ?? '*',
@@ -58,6 +59,9 @@ async function createOrGetFolder(name: string, parentId: string, token: string):
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: CORS });
+  // Admin-only: called from hub admin pages with the signed-in admin's session.
+  try { await requireAdmin(req, adminClient()); }
+  catch (e) { const r = authErrorResponse(e, CORS); if (r) return r; throw e; }
 
   try {
     const { project_id, client_name, project_name } = await req.json();

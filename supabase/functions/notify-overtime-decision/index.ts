@@ -1,5 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { hasPush } from '../_shared/push.ts';
+import { requireAdmin, adminClient, authErrorResponse } from '../_shared/requireCaller.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -52,6 +53,9 @@ async function sendPush(user_id: string, title: string, body: string, url?: stri
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+  // Admin-only: called from hub admin pages with the signed-in admin's session.
+  try { await requireAdmin(req, adminClient()); }
+  catch (e) { const r = authErrorResponse(e, cors); if (r) return r; throw e; }
 
   try {
     const { contractor_id, date, hours, decision } = await req.json() as {

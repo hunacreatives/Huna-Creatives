@@ -1,3 +1,4 @@
+import { requireAdmin, adminClient, authErrorResponse } from '../_shared/requireCaller.ts';
 const CORS = {
   'Access-Control-Allow-Origin': Deno.env.get('ALLOWED_ORIGIN') ?? '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -24,6 +25,9 @@ async function getAccessToken(): Promise<string> {
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  // Admin-only: called from hub admin pages with the signed-in admin's session.
+  try { await requireAdmin(req, adminClient()); }
+  catch (e) { const r = authErrorResponse(e, CORS); if (r) return r; throw e; }
 
   try {
     const {

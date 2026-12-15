@@ -1,6 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { disputeResolvedEmail } from './email.ts';
 import { hasPush } from '../_shared/push.ts';
+import { requireAdmin, adminClient, authErrorResponse } from '../_shared/requireCaller.ts';
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')!;
 const SLACK_BOT_TOKEN = Deno.env.get('SLACK_BOT_TOKEN')!;
@@ -124,6 +125,9 @@ async function sendNotification(payout_id: string, type: 'hr_approved' | 'disput
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+  // Admin-only: called from hub admin pages with the signed-in admin's session.
+  try { await requireAdmin(req, adminClient()); }
+  catch (e) { const r = authErrorResponse(e, cors); if (r) return r; throw e; }
 
   try {
     const { payout_id, type } = await req.json();

@@ -79,24 +79,8 @@ function AnnouncementCard({ a, currentUserId, canDelete, onDeleted }: {
     if (!error && data) {
       setComments(prev => [...prev, data as any]);
       setCommentText('');
-      const { data: admins } = await supabase
-        .from('hub_users')
-        .select('id')
-        .in('role', ['owner', 'admin', 'hr'])
-        .eq('status', 'active');
-
-      await Promise.allSettled(
-        (admins ?? []).map((admin) =>
-          supabase.functions.invoke('send-push', {
-            body: {
-              user_id: admin.id,
-              title: 'New announcement comment',
-              body: `${(data as any).hub_users?.full_name ?? 'A contractor'} commented on "${a.title}"`,
-              url: '/hub/admin/announcements',
-            },
-          })
-        )
-      );
+      // The function checks this is the caller's own comment and pushes whoever posted the announcement.
+      supabase.functions.invoke('notify-announcement', { body: { comment_id: (data as any).id } }).catch(console.error);
     }
     setPosting(false);
   };
