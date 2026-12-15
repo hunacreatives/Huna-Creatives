@@ -218,7 +218,7 @@ export default function AdminDashboardPage() {
         supabase.from('hub_projects').select('id, project_name, client_name, contract_price, status, deadline, project_type, monthly_rate, monthly_rate_currency, hub_project_costs(amount), hub_project_payments(amount)'),
         supabase.from('hub_clients').select('contract_value, contract_currency, status'),
         getSetting('usd_rate', '56'),
-        supabase.from('hub_invoice_log').select('id, invoice_number, client_name, project_name, project_id, balance, settled, sent_at').order('id', { ascending: false }),
+        supabase.from('hub_invoice_log').select('id, invoice_number, client_name, project_name, project_id, balance, settled, sent_at, source').order('id', { ascending: false }),
         supabase.from('hub_invoice_payment_links').select('invoice_number, project_id, due_date').order('created_at', { ascending: false }),
       ]);
       if (!slackResult.error && slackResult.data?.attendance) {
@@ -317,7 +317,8 @@ export default function AdminDashboardPage() {
           seen.add(key);
           return true;
         })
-        .filter((inv: any) => !inv.settled && (inv.balance ?? 0) > 0)
+        // Reminder rows are copies of a reminder email, not invoices.
+        .filter((inv: any) => inv.source !== 'payment_reminder' && !inv.settled && (inv.balance ?? 0) > 0)
         .sort((a: any, b: any) => (b.sent_at ?? '').localeCompare(a.sent_at ?? ''))
         .map((inv: any) => ({
           ...inv,

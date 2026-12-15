@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import AdminLayout from '@/pages/hub/components/AdminLayout';
 import { supabase } from '@/lib/supabase';
+import { applyPaymentToInvoices } from '@/lib/invoicePayments';
 import { useDemo } from '@/contexts/DemoContext';
 import { DEMO_INVOICES } from '@/lib/demoData';
 import { getDriveThumbnailUrl } from '@/pages/hub/utils/drive';
@@ -69,6 +70,7 @@ interface ReceiptLog {
 
 interface PaymentProof {
   id: number;
+  payment_link_id?: string | null;
   project_id: number | null;
   invoice_number: string;
   client_name: string;
@@ -140,15 +142,8 @@ export default function InvoiceLogPage() {
     amount_requested: '',
   });
 
-  useEffect(() => {
-    if (isDemo) {
-      setInvoices(DEMO_INVOICES as unknown as InvoiceLog[]);
-      setProofs([]);
-      setReceipts([]);
-      setLoading(false);
-      return;
-    }
-    const fetch = async () => {
+  // Reloads invoices, proofs and receipts (also after verifying a payment).
+  const fetchAll = async () => {
       setLoading(true);
       const [iRes, pRes, rRes] = await Promise.all([
         supabase.from('hub_invoice_log').select('*').order('id', { ascending: false }),
@@ -167,8 +162,17 @@ export default function InvoiceLogPage() {
       setProofs((pRes.data as PaymentProof[]) ?? []);
       setReceipts((rRes.data as ReceiptLog[]) ?? []);
       setLoading(false);
-    };
-    fetch();
+  };
+
+  useEffect(() => {
+    if (isDemo) {
+      setInvoices(DEMO_INVOICES as unknown as InvoiceLog[]);
+      setProofs([]);
+      setReceipts([]);
+      setLoading(false);
+      return;
+    }
+    fetchAll();
   }, [isDemo]);
 
   const q = search.toLowerCase();
@@ -361,103 +365,116 @@ export default function InvoiceLogPage() {
 
   const deleteProof = async (id: number) => {
     if (!window.confirm('Delete this payment proof? This cannot be undone.')) return;
-    await supabase.from('hub_payment_proof_submissions').delete().eq('id', id);
+    const proof = proofs.find(p => p.id === id);
+    const { error } = await supabase.from('hub_payment_proof_submissions').delete().eq('id', id);
+    if (error) { alert(`Couldn't delete: ${error.message}`); return; }
+    // An unverified proof was holding the payment link at "submitted"; reopen
+    // it so the client can upload a correct one.
+    if (proof && !proof.verified && proof.payment_link_id) {
+      await supabase.from('hub_invoice_payment_links').update({ status: 'open', submitted_at: null })
+        .eq('id', proof.payment_link_id).eq('status', 'submitted');
+    }
     setProofs(prev => prev.filter(p => p.id !== id));
   };
 
   const verifyProof = async (proof: PaymentProof) => {
-    if (!window.confirm(`Mark this payment as verified?\n\nThis will:\n• Log ₱${(proof.amount ?? 0).toLocaleString('en-PH', { minimumFractionDigits: 2 })} to the project\n• Send a payment receipt to the client\n• Notify you on Slack`)) return;
+    const fmtPhp = (n: number) => `₱${n.toLocaleString('en-PH', { minimumFractionDigits: 2 })}`;
+    // The proof records what was invoiced, not what was sent: confirm the
+    // amount that actually arrived. Less than the balance keeps the invoice open.
+    const typed = window.prompt(
+      `Amount received from ${proof.client_name} (check the proof):\n\nInvoiced: ${fmtPhp(proof.amount ?? 0)}`,
+      String(proof.amount ?? ''),
+    );
+    if (typed === null) return;
+    const amount = parseFloat(typed.replace(/[^0-9.]/g, ''));
+    if (!(amount > 0)) { alert('Enter the amount received.'); return; }
+    if (!window.confirm(`Verify ${fmtPhp(amount)} from ${proof.client_name}?\n\nThis logs the payment to ${proof.project_name}, applies it to their open invoices and emails the client a receipt.`)) return;
 
     setVerifying(prev => new Set(prev).add(proof.id));
     const verified_at = new Date().toISOString();
-
     try {
-      // 1. Log payment to project
-      if (proof.project_id && proof.amount) {
-        await supabase.from('hub_project_payments').insert({
-          project_id: proof.project_id,
-          amount: proof.amount,
-          paid_at: proof.submitted_at,
-          notes: `${proof.payment_channel} — verified from client proof`,
-        });
+      // 1. Claim the proof first. If another tab or device already verified it,
+      //    stop: no second payment, no second receipt.
+      const { data: claimed, error: claimErr } = await supabase.from('hub_payment_proof_submissions')
+        .update({ verified: true, verified_at, amount })
+        .eq('id', proof.id).eq('verified', false)
+        .select('id');
+      if (claimErr) throw claimErr;
+      if (!claimed?.length) {
+        alert('This payment was already verified.');
+        setProofs(prev => prev.map(p => p.id === proof.id ? { ...p, verified: true } : p));
+        return;
       }
 
-      // 2. Fetch project for receipt email (contract price + contact email + updated total)
-      let receiptSent = false;
+      // 2. Log the payment (one per proof: proof_submission_id is unique).
+      if (proof.project_id) {
+        const { error: payErr } = await supabase.from('hub_project_payments').insert({
+          project_id: proof.project_id,
+          amount,
+          paid_at: proof.submitted_at,
+          notes: `${proof.payment_channel} — verified from client proof`,
+          receipt_url: proof.proof_url,
+          proof_submission_id: proof.id,
+        });
+        if (payErr) {
+          await supabase.from('hub_payment_proof_submissions').update({ verified: false, verified_at: null }).eq('id', proof.id);
+          throw payErr;
+        }
+      }
+
+      // 3. Apply it to the invoice the client paid, then the oldest open ones.
+      //    (Matches invoice number AND project; never "the newest unsettled one".)
+      let applied = { settled: [] as string[], reduced: [] as string[] };
+      if (proof.project_id) {
+        applied = await applyPaymentToInvoices(proof.project_id, amount, proof.invoice_number);
+        // A reminder's link row is paid by this proof too.
+        if (proof.invoice_number?.startsWith('REMIND-')) {
+          await supabase.from('hub_invoice_log').update({ settled: true, settled_at: verified_at })
+            .eq('invoice_number', proof.invoice_number).eq('project_id', proof.project_id);
+        }
+        if (proof.payment_link_id) {
+          await supabase.from('hub_invoice_payment_links').update({ status: 'paid', paid_at: verified_at }).eq('id', proof.payment_link_id);
+        }
+      }
+
+      // 4. Receipt to the client.
+      let receiptNote = 'No client email on file, so no receipt was sent.';
       if (proof.project_id) {
         const { data: project } = await supabase
           .from('hub_projects')
           .select('contract_price, contact_email, hub_project_payments(amount)')
           .eq('id', proof.project_id)
           .single();
-
-        if (project) {
+        const to = proof.payer_email || project?.contact_email;
+        if (project && to) {
           const totalPaid = (project.hub_project_payments ?? []).reduce((s: number, p: any) => s + p.amount, 0);
-          const to = proof.payer_email || project.contact_email;
-          if (to) {
-            await supabase.functions.invoke('send-payment-receipt', {
-              body: {
-                to,
-                client_name: proof.client_name,
-                project_name: proof.project_name,
-                amount: proof.amount,
-                paid_at: proof.submitted_at,
-                notes: `Payment via ${proof.payment_channel}`,
-                receipt_url: proof.proof_url,
-                total_paid: totalPaid,
-                contract_price: project.contract_price,
-                invoice_number: proof.invoice_number,
-                project_id: proof.project_id,
-              },
-            });
-            receiptSent = true;
-          }
+          const { data: rData, error: rErr } = await supabase.functions.invoke('send-payment-receipt', {
+            body: {
+              to,
+              client_name: proof.client_name,
+              project_name: proof.project_name,
+              amount,
+              paid_at: proof.submitted_at,
+              notes: `Payment via ${proof.payment_channel}`,
+              receipt_url: proof.proof_url,
+              total_paid: totalPaid,
+              contract_price: project.contract_price,
+              invoice_number: proof.invoice_number,
+              project_id: proof.project_id,
+            },
+          });
+          receiptNote = rErr || rData?.error ? `Receipt email FAILED: ${rErr?.message ?? rData?.error}` : `Receipt sent to ${to}.`;
         }
       }
 
-      // 3. Mark as verified
-      await supabase.from('hub_payment_proof_submissions').update({ verified: true, verified_at }).eq('id', proof.id);
-
-      // 4. Settle matching invoice log entry — try invoice_number first, fall back to project_id
-      let matchedInvoiceId: number | null = null;
-      if (proof.invoice_number) {
-        const { data: m } = await supabase
-          .from('hub_invoice_log').select('id')
-          .eq('invoice_number', proof.invoice_number)
-          .maybeSingle();
-        if (m) matchedInvoiceId = m.id;
-      }
-      if (!matchedInvoiceId && proof.project_id) {
-        const { data: m } = await supabase
-          .from('hub_invoice_log').select('id')
-          .eq('project_id', proof.project_id)
-          .eq('settled', false)
-          .order('sent_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        if (m) matchedInvoiceId = m.id;
-      }
-      if (matchedInvoiceId) {
-        await supabase.from('hub_invoice_log').update({ settled: true, settled_at: verified_at }).eq('id', matchedInvoiceId);
-        setInvoices(prev => prev.map(i => i.id === matchedInvoiceId ? { ...i, settled: true, settled_at: verified_at } : i));
-      }
-      // Also settle any duplicate rows for the same invoice (resends/reminders)
-      if (proof.invoice_number && proof.project_id) {
-        await supabase.from('hub_invoice_log').update({ settled: true, settled_at: verified_at })
-          .eq('invoice_number', proof.invoice_number).eq('project_id', proof.project_id).eq('settled', false);
-      }
-
-      // 5. Slack notification
-      supabase.functions.invoke('notify-internal-request', {
-        body: {
-          type: 'payment_verified',
-          contractor_name: proof.client_name,
-          detail: `${proof.project_name} · ₱${(proof.amount ?? 0).toLocaleString('en-PH', { minimumFractionDigits: 2 })} via ${proof.payment_channel}`,
-          notes: receiptSent ? 'Receipt email sent to client.' : 'No client email — receipt not sent.',
-        },
-      }).catch(console.error);
-
-      setProofs(prev => prev.map(p => p.id === proof.id ? { ...p, verified: true, verified_at } : p));
+      const invoiceNote = applied.settled.length || applied.reduced.length
+        ? [applied.settled.length ? `Settled: #${applied.settled.join(', #')}` : '', applied.reduced.length ? `Partly paid: #${applied.reduced.join(', #')}` : ''].filter(Boolean).join(' · ')
+        : 'No open invoice matched; the payment is logged to the project.';
+      setProofs(prev => prev.map(p => p.id === proof.id ? { ...p, verified: true, verified_at, amount } : p));
+      fetchAll();
+      alert(`Payment verified.\n\n${invoiceNote}\n${receiptNote}`);
+    } catch (e) {
+      alert(`Verify failed: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setVerifying(prev => { const s = new Set(prev); s.delete(proof.id); return s; });
     }

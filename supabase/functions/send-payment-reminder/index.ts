@@ -1,3 +1,4 @@
+import { requireServiceRole, authErrorResponse } from '../_shared/requireCaller.ts';
 import { reminderEmail } from './email.ts';
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')!;
@@ -14,6 +15,9 @@ const fmt = (n: number) =>
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+  // Sent by process-payment-reminders with the service-role key only.
+  try { requireServiceRole(req); }
+  catch (e) { const r = authErrorResponse(e, cors); if (r) return r; throw e; }
 
   try {
     const {
@@ -45,7 +49,7 @@ Deno.serve(async (req) => {
       dueDate: dueDateStr,
       notes,
       paidToDate: contractTotal > 0 ? `${fmt(totalPaidSoFar)} of ${fmt(contractTotal)}` : null,
-      payUrl: pay_token ? `https://hunacreatives.com/pay/${pay_token}` : null,
+      payUrl: pay_token ? `https://hunacreatives.com/pay/${encodeURIComponent(pay_token)}` : null,
     });
 
     const res = await fetch('https://api.resend.com/emails', {

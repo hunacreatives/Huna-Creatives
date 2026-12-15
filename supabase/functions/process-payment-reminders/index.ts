@@ -118,7 +118,7 @@ Deno.serve(async (req) => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${Deno.env.get('SUPABASE_ANON_KEY')}`,
+        'Authorization': `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}`,
       },
       body: JSON.stringify({
         to: project.contact_email,
@@ -151,7 +151,9 @@ Deno.serve(async (req) => {
         subject: `Payment Reminder — ${project.project_name}`,
         contract_price: contractPrice || null,
         total_paid: totalPaid || null,
-        balance: contractPrice ? contractPrice - totalPaid : null,
+        // The reminder's own amount (matches its pay link). This row is a record
+        // of the reminder email, not an invoice: dashboards skip it.
+        balance: reminder.amount_due ?? (contractPrice ? contractPrice - totalPaid : null),
         line_items: reminder.amount_due
           ? [{ description: reminder.notes || 'Payment due', amount: String(reminder.amount_due) }]
           : null,

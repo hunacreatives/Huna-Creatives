@@ -73,8 +73,9 @@ Deno.serve(async (req) => {
         from: FROM_EMAIL,
         // Only contact@ is a real mailbox; replies to the sender address would bounce.
         reply_to: 'contact@hunacreatives.com',
-        to: [to],
-        ...(cc ? { cc: [cc] } : {}),
+        // Invoices store several recipients as "a@x, b@y": send to each.
+        to: String(to).split(/[,;]/).map((e: string) => e.trim()).filter(Boolean),
+        ...(cc ? { cc: String(cc).split(/[,;]/).map((e: string) => e.trim()).filter(Boolean) } : {}),
         subject: `Payment Received — ${project_name}`,
         html,
       }),

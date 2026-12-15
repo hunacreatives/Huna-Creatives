@@ -5,6 +5,7 @@ import { GanttTimeline } from '@/pages/hub/components/GanttTimeline';
 import Avatar from '@/pages/hub/components/Avatar';
 import { supabase } from '@/lib/supabase';
 import { createHubNotifications } from '@/lib/hubNotifications';
+import { applyPaymentToInvoices } from '@/lib/invoicePayments';
 import { useHubAuth as useAuth } from '@/hooks/useHubAuth';
 import { useDemo } from '@/contexts/DemoContext';
 import { logAudit } from '@/lib/audit';
@@ -1080,37 +1081,10 @@ export default function AdminProjectsPage() {
     setPaySaving(false);
     if (error) { setPayError(error.message); return; }
 
-    // Apply the payment to open Invoice Log entries (oldest first) so the
-    // dashboard's outstanding-invoices banner reflects money already received.
+    // Apply the payment to open invoices (oldest first) so the dashboard's
+    // outstanding total reflects money already received.
     try {
-      const { data: openInvoices } = await supabase.from('hub_invoice_log')
-        .select('id, invoice_number, balance')
-        .eq('project_id', activeId)
-        .eq('settled', false)
-        .gt('balance', 0)
-        .order('sent_at', { ascending: true });
-      // Resends/reminders can duplicate rows per invoice — group by invoice
-      // number (newest balance wins) so one payment isn't applied twice.
-      const byInvoice = new Map<string, { ids: number[]; invoice_number: string; balance: number }>();
-      for (const inv of openInvoices ?? []) {
-        const key = inv.invoice_number || `row-${inv.id}`;
-        const g = byInvoice.get(key);
-        if (g) { g.ids.push(inv.id); g.balance = inv.balance; }
-        else byInvoice.set(key, { ids: [inv.id], invoice_number: inv.invoice_number, balance: inv.balance });
-      }
-      let remaining = amountPHP;
-      for (const inv of byInvoice.values()) {
-        if (remaining <= 0) break;
-        const applied = Math.min(remaining, inv.balance);
-        remaining -= applied;
-        const newBalance = inv.balance - applied;
-        const settledNow = newBalance <= 0.5; // centavo dust doesn't keep an invoice open
-        const { error: invErr } = await supabase.from('hub_invoice_log').update({
-          balance: settledNow ? 0 : newBalance,
-          ...(settledNow ? { settled: true, settled_at: new Date().toISOString() } : {}),
-        }).in('id', inv.ids);
-        if (invErr) { console.error('Invoice log sync failed:', invErr.message); break; }
-      }
+      await applyPaymentToInvoices(activeId!, amountPHP);
     } catch (e) {
       console.error('Invoice log sync failed:', e);
     }

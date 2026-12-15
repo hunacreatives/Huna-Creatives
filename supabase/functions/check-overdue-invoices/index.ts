@@ -30,7 +30,7 @@ Deno.serve(async (req) => {
     const db = adminClient();
     const [{ data: invoices, error: invErr }, { data: links, error: linkErr }] = await Promise.all([
       db.from('hub_invoice_log')
-        .select('id, invoice_number, client_name, project_name, project_id, balance, settled')
+        .select('id, invoice_number, client_name, project_name, project_id, balance, settled, source')
         .order('id', { ascending: false }),
       db.from('hub_invoice_payment_links')
         .select('invoice_number, project_id, due_date')
@@ -54,7 +54,7 @@ Deno.serve(async (req) => {
       const key = `${inv.invoice_number}__${inv.project_id}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      if (String(inv.invoice_number).startsWith('REMIND-')) continue;
+      if (inv.source === 'payment_reminder' || String(inv.invoice_number).startsWith('REMIND-')) continue;
       if (inv.settled || !(Number(inv.balance) > 0)) continue;
       const due = dueByKey[key];
       if (!due) continue;
