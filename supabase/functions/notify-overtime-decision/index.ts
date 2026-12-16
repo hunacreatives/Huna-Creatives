@@ -130,8 +130,8 @@ Deno.serve(async (req) => {
     await sendPush(contractor_id, notifTitle, notifBody, OT_URL);
 
     if (approved) {
-      // FYI to the other admins/owner, not to whoever approved it.
-      await sendOvertimeApprovedEmail(await staffEmails(adminClient(), ['owner', 'admin'], caller.id), user?.full_name || 'An employee', hours, dateLabel);
+      // FYI to the owner and HR (overtime is pay), not to whoever approved it.
+      await sendOvertimeApprovedEmail(await staffEmails(adminClient(), ['owner', 'admin'], caller.id, { money: true }), user?.full_name || 'An employee', hours, dateLabel);
     }
 
     return new Response(JSON.stringify({ ok: true }), { headers: cors });

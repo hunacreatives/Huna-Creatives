@@ -1,6 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { requireAdmin, adminClient, authErrorResponse } from '../_shared/requireCaller.ts';
 import { hasPush } from '../_shared/push.ts';
+import { isMoneyRecipient } from '../_shared/staff.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -86,9 +87,10 @@ async function sendNotification(periodStart: string | null, batchId: string | nu
     `Closed by: ${closer?.full_name ?? 'Payroll Admin'}`;
 
   const { data: recipients } = await supabase.from('hub_users')
-    .select('id, slack_id').in('role', ['owner', 'admin']).eq('status', 'active').neq('id', callerId);
+    .select('id, role, slack_id').in('role', ['owner', 'admin', 'hr']).eq('status', 'active').neq('id', callerId);
 
-  await Promise.allSettled((recipients ?? []).map(async (r: any) => {
+  // Money alert: only the owner and HR.
+  await Promise.allSettled((recipients ?? []).filter(isMoneyRecipient).map(async (r: any) => {
     await fetch(`${SUPABASE_URL}/functions/v1/send-push`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${SUPABASE_SERVICE_KEY}`, 'Content-Type': 'application/json' },

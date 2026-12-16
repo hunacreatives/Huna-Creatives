@@ -3,9 +3,6 @@ import { adminClient, getCaller, authErrorResponse } from '../_shared/requireCal
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { teamPayslipEmail } from './email.ts';
 
-/** Angela Louise Ando (admin): not on the payslip-submitted email. */
-const ANGELA_USER_ID = 'f7473429-deda-4287-84f9-feba563ad4cd';
-
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')!;
 const SLACK_BOT_TOKEN = Deno.env.get('SLACK_BOT_TOKEN')!;
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
@@ -75,11 +72,11 @@ async function sendNotification(payout_id: string, type: 'submitted' | 'dispute'
     return json;
   };
 
-  // Payslips are HR's queue: submissions go to admins (the owner already gets
-  // the fund-transfer request); disputes also go to the owner.
+  // Payslips are money alerts: only the owner and HR (money: true).
+  // Disputes go to both; the submitted push goes to HR.
   if (type === 'dispute') {
     await notifyStaff(supabase, {
-      roles: ['owner', 'admin'],
+      roles: ['owner', 'admin'], money: true,
       title: 'Payslip disputed',
       body: `${contractor.full_name} has flagged their payslip for ${periodLabel}. Review needed.`,
       url: '/hub/admin/payroll',
@@ -88,11 +85,8 @@ async function sendNotification(payout_id: string, type: 'submitted' | 'dispute'
     return;
   }
 
-  // Francis (owner) and Abigail get this email on every submission. Angela is
-  // an admin too, but Francis asked to leave her off it (Dec 16), so she's
-  // excluded by her hub_users id. staffEmails sends the owner's alerts to
-  // OWNER_ALERT_EMAIL.
-  const to = await staffEmails(supabase, ['owner', 'admin'], ANGELA_USER_ID);
+  // The owner (at OWNER_ALERT_EMAIL) and HR get this email on every submission.
+  const to = await staffEmails(supabase, ['owner', 'admin'], null, { money: true });
   if (to.length) {
     await fetch('https://api.resend.com/emails', {
       method: 'POST',
@@ -110,7 +104,7 @@ async function sendNotification(payout_id: string, type: 'submitted' | 'dispute'
   // No email to the employee: they just submitted it in Sentro, and the
   // "Payment sent" email is the one they keep.
   await notifyStaff(supabase, {
-    roles: ['admin'],
+    roles: ['admin'], money: true,
     title: 'Payslip submitted',
     body: `${contractor.full_name} submitted their payslip for ${periodLabel} (${fmt(payout.final_payout, currency)}). Review needed.`,
     url: '/hub/admin/payroll',

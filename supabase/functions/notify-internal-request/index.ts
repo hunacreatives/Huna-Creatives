@@ -102,13 +102,15 @@ Deno.serve(async (req) => {
     const pushUrl = url.replace(/^https:\/\/(www\.)?hunacreatives\.com/, '');
     await notifyStaff(db, {
       roles, excludeId: caller.id,
+      // Overtime is pay: only the owner and HR hear about it.
+      money: type === 'overtime',
       title: pushTitle, body: pushBody, url: pushUrl,
       slackText: `${label} from ${contractor_name}`,
       slackBlocks: slackBlocks(text, btnLabel, url),
     });
 
     if (type === 'overtime') {
-      await sendOvertimeSubmittedEmail(await staffEmails(db, ['owner', 'admin'], caller.id), contractor_name, detail, notes, url);
+      await sendOvertimeSubmittedEmail(await staffEmails(db, ['owner', 'admin'], caller.id, { money: true }), contractor_name, detail, notes, url);
     }
 
     return new Response(JSON.stringify({ ok: true }), { headers: cors });

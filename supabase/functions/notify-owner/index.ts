@@ -83,7 +83,7 @@ async function sendNotification(batch_id: string, type: 'fund_request' | 'fund_a
       const { data: u } = await supabase.from('hub_users').select('full_name').eq('id', batch.approved_by).single();
       if (u?.full_name) approvedBy = u.full_name;
     }
-    to = await staffEmails(supabase, ['admin'], callerId);
+    to = await staffEmails(supabase, ['admin'], callerId, { money: true }); // HR only
     subject = `Funds Approved — ${batch.period_label} | ${total}`;
     heading = 'Fund Transfer Approved';
     subheading = 'Proceed with employee payments';
