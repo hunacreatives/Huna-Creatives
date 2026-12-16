@@ -36,7 +36,7 @@ async function sendNotification(payout_id: string, type: 'submitted' | 'dispute'
 
   const { data: contractor } = await supabase
     .from('hub_users')
-    .select('full_name, department, email, currency, slack_id')
+    .select('full_name, department, email, currency')
     .eq('id', payout.contractor_id)
     .single();
 
@@ -85,7 +85,9 @@ async function sendNotification(payout_id: string, type: 'submitted' | 'dispute'
     return;
   }
 
-  const to = await staffEmails(supabase, ['admin']);
+  // Admins review it; the owner asked to be emailed on every submission too
+  // (staffEmails sends the owner's alerts to OWNER_ALERT_EMAIL).
+  const to = await staffEmails(supabase, ['owner', 'admin']);
   if (to.length) {
     await fetch('https://api.resend.com/emails', {
       method: 'POST',
@@ -100,26 +102,8 @@ async function sendNotification(payout_id: string, type: 'submitted' | 'dispute'
       }),
     });
   }
-  // Slack confirmation to the contractor that their payslip went in. No email:
-  // they just submitted it in Sentro, and the "Payment sent" email is the one
-  // they keep.
-  if (contractor.slack_id) {
-    try {
-      const firstName = (contractor.full_name || '').split(' ')[0] || 'there';
-      const text = `Thanks ${firstName}, your payslip for *${periodLabel}* (${fmt(payout.final_payout, currency)}) is in. HR will review it, and Sentro will let you know once it's approved and paid.`;
-      const opened = await slackPost('conversations.open', { users: contractor.slack_id });
-      await slackPost('chat.postMessage', {
-        channel: opened.channel?.id ?? contractor.slack_id,
-        text,
-        blocks: [
-          { type: 'section', text: { type: 'mrkdwn', text } },
-          { type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: 'View payslip', emoji: true }, url: 'https://www.hunacreatives.com/hub/contractor/payouts' }] },
-        ],
-      });
-    } catch (err) {
-      console.error('Payslip confirmation DM failed (non-fatal):', err);
-    }
-  }
+  // No email to the employee: they just submitted it in Sentro, and the
+  // "Payment sent" email is the one they keep.
   await notifyStaff(supabase, {
     roles: ['admin'],
     title: 'Payslip submitted',
