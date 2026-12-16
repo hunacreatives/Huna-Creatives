@@ -3,6 +3,9 @@ import { adminClient, getCaller, authErrorResponse } from '../_shared/requireCal
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { teamPayslipEmail } from './email.ts';
 
+/** Angela Louise Ando (admin): not on the payslip-submitted email. */
+const ANGELA_USER_ID = 'f7473429-deda-4287-84f9-feba563ad4cd';
+
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')!;
 const SLACK_BOT_TOKEN = Deno.env.get('SLACK_BOT_TOKEN')!;
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
@@ -85,9 +88,11 @@ async function sendNotification(payout_id: string, type: 'submitted' | 'dispute'
     return;
   }
 
-  // Admins review it; the owner asked to be emailed on every submission too
-  // (staffEmails sends the owner's alerts to OWNER_ALERT_EMAIL).
-  const to = await staffEmails(supabase, ['owner', 'admin']);
+  // Francis (owner) and Abigail get this email on every submission. Angela is
+  // an admin too, but Francis asked to leave her off it (Dec 16), so she's
+  // excluded by her hub_users id. staffEmails sends the owner's alerts to
+  // OWNER_ALERT_EMAIL.
+  const to = await staffEmails(supabase, ['owner', 'admin'], ANGELA_USER_ID);
   if (to.length) {
     await fetch('https://api.resend.com/emails', {
       method: 'POST',
