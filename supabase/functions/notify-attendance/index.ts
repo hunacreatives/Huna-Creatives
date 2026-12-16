@@ -1,10 +1,12 @@
 import { requireServiceRole, authErrorResponse } from '../_shared/requireCaller.ts';
+import { payslipReminderEmail } from './email.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const HUB_URL = 'https://www.hunacreatives.com/hub/admin/attendance';
 const PAYOUTS_URL = 'https://www.hunacreatives.com/hub/contractor/payouts';
 const SLACK_BOT_TOKEN = Deno.env.get('SLACK_BOT_TOKEN');
+const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY');
 
 const cors = {
   'Access-Control-Allow-Origin': Deno.env.get('ALLOWED_ORIGIN') ?? '*',
@@ -91,7 +93,7 @@ async function sendPush(user_id: string, title: string, body: string) {
 // When a contractor logs off on the last working day of a pay period (the
 // 15th, or the last working day of the month; a cutoff on a weekend moves to
 // the Friday before, same rule as slack-payroll-reminder), DM them on Slack to
-// submit their payslip. Only role 'contractor' gets it: Angela and Abigail
+// submit their payslip, and email them too. Only role 'contractor' gets it: Angela and Abigail
 // (admins) and the owner don't submit payslips. Skipped if they've already
 // submitted for that period, or were already reminded.
 
@@ -139,17 +141,34 @@ async function slackDm(slackId: string, text: string, blocks: unknown[]) {
   if (!sent?.ok) throw new Error(`Slack chat.postMessage failed: ${sent?.error ?? 'unknown'}`);
 }
 
+async function sendReminderEmail(to: string, firstName: string, periodLabel: string, opensOn?: string) {
+  if (!RESEND_API_KEY) throw new Error('RESEND_API_KEY not configured');
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      from: 'Huna Creatives Payroll <payroll@hunacreatives.com>',
+      // Only contact@ is a real mailbox; replies to the sender address would bounce.
+      reply_to: 'contact@hunacreatives.com',
+      to: [to],
+      subject: `Submit your payslip for ${periodLabel}`,
+      html: payslipReminderEmail({ firstName, periodLabel, opensOn }),
+    }),
+  });
+  if (!res.ok) throw new Error(`Resend failed: ${res.status} ${await res.text()}`);
+}
+
 async function maybeRemindPayslip(record: { user_id: string; date?: string }): Promise<string> {
   if (!record.date) return 'no shift date';
   const period = payPeriodForShift(record.date);
   if (!period.isLastShift) return 'not the last shift';
 
-  const users = await dbSelect<{ full_name: string; role: string; status: string; slack_id: string | null }>(
-    'hub_users', 'full_name,role,status,slack_id', { id: record.user_id },
+  const users = await dbSelect<{ full_name: string; role: string; status: string; slack_id: string | null; email: string | null }>(
+    'hub_users', 'full_name,role,status,slack_id,email', { id: record.user_id },
   );
   const user = users[0];
   if (!user || user.role !== 'contractor' || user.status !== 'active') return 'not a contractor';
-  if (!user.slack_id) return 'no slack id';
+  if (!user.slack_id && !user.email) return 'no slack id or email';
 
   const payouts = await dbSelectWithFilter<{ status: string | null; submitted_at: string | null }>(
     'hub_payouts', 'status,submitted_at',
@@ -167,9 +186,10 @@ async function maybeRemindPayslip(record: { user_id: string; date?: string }): P
 
   const firstName = (user.full_name || '').split(' ')[0] || 'there';
   const todayPH = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  const opensLater = todayPH < period.submitOpens
-    ? ` The Submit button opens on ${MONTHS[Number(period.submitOpens.slice(5, 7)) - 1]} ${Number(period.submitOpens.slice(8))}.`
-    : '';
+  const opensOn = todayPH < period.submitOpens
+    ? `${MONTHS[Number(period.submitOpens.slice(5, 7)) - 1]} ${Number(period.submitOpens.slice(8))}`
+    : undefined;
+  const opensLater = opensOn ? ` The Submit button opens on ${opensOn}.` : '';
   const text = `Hi ${firstName}, that was your last shift for the ${period.label} pay period. Please submit your payslip in Sentro so it goes into this payroll.${opensLater}`;
 
   // Record first so a retry can't DM twice; it also shows in their hub bell.
@@ -181,10 +201,17 @@ async function maybeRemindPayslip(record: { user_id: string; date?: string }): P
     link: '/hub/contractor/payouts',
     read: false,
   });
-  await slackDm(user.slack_id, text, [
-    { type: 'section', text: { type: 'mrkdwn', text } },
-    { type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: 'Submit payslip', emoji: true }, url: PAYOUTS_URL, style: 'primary' }] },
+  // Slack and email go out independently, so one failing doesn't stop the other.
+  const results = await Promise.allSettled([
+    user.slack_id
+      ? slackDm(user.slack_id, text, [
+        { type: 'section', text: { type: 'mrkdwn', text } },
+        { type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: 'Submit payslip', emoji: true }, url: PAYOUTS_URL, style: 'primary' }] },
+      ])
+      : Promise.resolve(),
+    user.email ? sendReminderEmail(user.email, firstName, period.label, opensOn) : Promise.resolve(),
   ]);
+  for (const r of results) if (r.status === 'rejected') console.error('payslip reminder send failed:', r.reason);
   return 'reminded';
 }
 

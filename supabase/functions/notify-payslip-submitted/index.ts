@@ -36,7 +36,7 @@ async function sendNotification(payout_id: string, type: 'submitted' | 'dispute'
 
   const { data: contractor } = await supabase
     .from('hub_users')
-    .select('full_name, department, email, currency')
+    .select('full_name, department, email, currency, slack_id')
     .eq('id', payout.contractor_id)
     .single();
 
@@ -100,8 +100,26 @@ async function sendNotification(payout_id: string, type: 'submitted' | 'dispute'
       }),
     });
   }
-  // No email to the employee: they just submitted it in Sentro, and the
-  // "Payment sent" email is the one they keep.
+  // Slack confirmation to the contractor that their payslip went in. No email:
+  // they just submitted it in Sentro, and the "Payment sent" email is the one
+  // they keep.
+  if (contractor.slack_id) {
+    try {
+      const firstName = (contractor.full_name || '').split(' ')[0] || 'there';
+      const text = `Thanks ${firstName}, your payslip for *${periodLabel}* (${fmt(payout.final_payout, currency)}) is in. HR will review it, and Sentro will let you know once it's approved and paid.`;
+      const opened = await slackPost('conversations.open', { users: contractor.slack_id });
+      await slackPost('chat.postMessage', {
+        channel: opened.channel?.id ?? contractor.slack_id,
+        text,
+        blocks: [
+          { type: 'section', text: { type: 'mrkdwn', text } },
+          { type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: 'View payslip', emoji: true }, url: 'https://www.hunacreatives.com/hub/contractor/payouts' }] },
+        ],
+      });
+    } catch (err) {
+      console.error('Payslip confirmation DM failed (non-fatal):', err);
+    }
+  }
   await notifyStaff(supabase, {
     roles: ['admin'],
     title: 'Payslip submitted',
