@@ -4,7 +4,7 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/contexts/AuthContext';
 import { useDemo } from '@/contexts/DemoContext';
 import { getPeriods, fmtTime, fmtDate, fmtPHP, localToday } from '@/lib/formatUtils';
-import { computeFixedAccrual, computeSplitFixedAccrual, deriveHoursPerDay, mergeLiveAttendanceIntoDailyHours, standardMonthlyHours } from '@/lib/payrollUtils';
+import { computeFixedAccrual, computeSplitFixedAccrual, creditPaidLeave, deriveHoursPerDay, fetchPaidLeave, mergeLiveAttendanceIntoDailyHours, standardMonthlyHours } from '@/lib/payrollUtils';
 import { FRANCIS_SIG } from '@/pages/hub/admin/documents/contractAssets';
 import { getSetting } from '@/lib/settings';
 import { NOTICE_DECISIONS } from '@/lib/noticeToExplain';
@@ -16,6 +16,8 @@ interface DayRow {
   overtime_hours: number;
   first_on: string | null;
   last_off: string | null;
+  leave?: boolean; // paid leave only, nothing worked
+  leave_hours?: number; // part of hours_capped credited from paid leave
 }
 
 interface RateEntry {
@@ -34,6 +36,7 @@ function generatePayslipHTML(opts: {
   hourlyRate: number;
   monthlyRate: number;
   totalDaysWorked: number;
+  leaveDays: number;
   totalHoursRaw: number;
   totalHoursBillable: number;
   totalOvertime: number;
@@ -46,7 +49,7 @@ function generatePayslipHTML(opts: {
 }) {
   // All amounts arrive already converted to PHP — no currency conversion here.
   const { name, department, period, days, paymentType, hourlyRate, monthlyRate,
-    totalDaysWorked, totalHoursRaw, totalHoursBillable, totalOvertime,
+    totalDaysWorked, leaveDays, totalHoursRaw, totalHoursBillable, totalOvertime,
     basePay, overtimePay, adjustments, totalPay, generatedDate, logoUrl } = opts;
 
   const fmt = (val: number) => new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(val);
@@ -58,10 +61,10 @@ function generatePayslipHTML(opts: {
   const dayRows = days.map(d => `
     <tr>
       <td style="padding:7px 10px;border-bottom:1px solid #f0f0f0;color:#374151;">${fmtDate(d.date)}</td>
-      <td style="padding:7px 10px;border-bottom:1px solid #f0f0f0;color:#374151;text-align:center;">${fmtTime(d.first_on)}</td>
-      <td style="padding:7px 10px;border-bottom:1px solid #f0f0f0;color:#374151;text-align:center;">${fmtTime(d.last_off)}</td>
-      <td style="padding:7px 10px;border-bottom:1px solid #f0f0f0;color:#6b7280;text-align:center;">${d.hours_raw.toFixed(2)}</td>
-      <td style="padding:7px 10px;border-bottom:1px solid #f0f0f0;font-weight:600;color:#111827;text-align:center;">${d.hours_capped.toFixed(2)}</td>
+      <td style="padding:7px 10px;border-bottom:1px solid #f0f0f0;color:#374151;text-align:center;"${d.leave ? ' colspan="2"' : ''}>${d.leave ? 'Paid leave' : fmtTime(d.first_on)}</td>
+      ${d.leave ? '' : `<td style="padding:7px 10px;border-bottom:1px solid #f0f0f0;color:#374151;text-align:center;">${fmtTime(d.last_off)}</td>`}
+      <td style="padding:7px 10px;border-bottom:1px solid #f0f0f0;color:#6b7280;text-align:center;">${d.leave ? '—' : d.hours_raw.toFixed(2)}</td>
+      <td style="padding:7px 10px;border-bottom:1px solid #f0f0f0;font-weight:600;color:#111827;text-align:center;">${d.hours_capped.toFixed(2)}${!d.leave && d.leave_hours ? `<div style="font-size:10px;font-weight:400;color:#6b7280;">incl. ${d.leave_hours.toFixed(2)} paid leave</div>` : ''}</td>
       ${d.overtime_hours > 0
         ? `<td style="padding:7px 10px;border-bottom:1px solid #f0f0f0;color:#7c3aed;font-weight:600;text-align:center;">+${d.overtime_hours}</td>`
         : `<td style="padding:7px 10px;border-bottom:1px solid #f0f0f0;color:#d1d5db;text-align:center;">—</td>`}
@@ -130,7 +133,7 @@ function generatePayslipHTML(opts: {
   <div style="display:grid;grid-template-columns:repeat(${totalOvertime > 0 ? 4 : 3},1fr);gap:10px;margin-bottom:28px;">
     <div style="background:#f3f4f6;border-radius:10px;padding:14px;text-align:center;">
       <div style="font-size:24px;font-weight:800;color:#111827;">${totalDaysWorked}</div>
-      <div style="font-size:10px;color:#6b7280;margin-top:3px;text-transform:uppercase;letter-spacing:0.5px;">Days Worked</div>
+      <div style="font-size:10px;color:#6b7280;margin-top:3px;text-transform:uppercase;letter-spacing:0.5px;">Days Worked${leaveDays > 0 ? ` + ${leaveDays} Paid Leave` : ''}</div>
     </div>
     <div style="background:#f3f4f6;border-radius:10px;padding:14px;text-align:center;">
       <div style="font-size:24px;font-weight:800;color:#111827;">${totalHoursRaw.toFixed(1)}</div>
@@ -362,7 +365,7 @@ export default function ContractorPayoutsPage() {
     setLoading(true);
     try {
       const isCurrentPeriod = todayPHT >= selectedPeriod.start && todayPHT <= selectedPeriod.end;
-      const [slackRes, daysRes, payoutRes, rateRes] = await Promise.all([
+      const [slackRes, daysRes, payoutRes, rateRes, leaveRes] = await Promise.all([
         isCurrentPeriod ? supabase.functions.invoke('slack-attendance') : Promise.resolve({ data: null } as any),
         supabase
           .from('hub_daily_hours')
@@ -383,15 +386,21 @@ export default function ContractorPayoutsPage() {
           .eq('contractor_id', hubUser.id)
           .lte('effective_date', selectedPeriod.end)
           .order('effective_date', { ascending: true }),
+        fetchPaidLeave(selectedPeriod.start, selectedPeriod.end, hubUser.id),
       ]);
+      // Submitting saves the pay shown here, so never show it short of leave.
+      if (leaveRes.error) throw leaveRes.error;
       const payout = payoutRes.data ?? null;
-      const mergedDays = mergeLiveAttendanceIntoDailyHours(
+      const loggedDays = mergeLiveAttendanceIntoDailyHours(
         (((daysRes.data as DayRow[]) ?? []) as any[]).map((d: any) => ({ ...d, user_id: hubUser.id })),
         (slackRes as any)?.data?.attendance || [],
         [hubUser.id],
         todayPHT,
-      ).map(({ user_id: _userId, ...rest }) => rest as DayRow)
-        .filter(d => d.date >= selectedPeriod.start && d.date <= selectedPeriod.end);
+      );
+      const mergedDays = creditPaidLeave(loggedDays, leaveRes.leaves, [hubUser as any], selectedPeriod.start, selectedPeriod.end)
+        .map(({ user_id: _userId, ...rest }) => rest as DayRow)
+        .filter(d => d.date >= selectedPeriod.start && d.date <= selectedPeriod.end)
+        .sort((a, b) => a.date.localeCompare(b.date));
       setDays(mergedDays);
       setRateHistory((rateRes.data as RateEntry[]) ?? []);
       setExistingPayout(payout);
@@ -446,8 +455,11 @@ export default function ContractorPayoutsPage() {
   const toPhp = (val: number) => isUSD ? val * usdRate : val;
   const fmt = (val: number) => fmtPHP(toPhp(val));
 
-  const totalDaysWorked = days.length;
-  const totalHoursRaw = days.reduce((s, d) => s + d.hours_raw, 0);
+  // Leave days are paid (billable) but not worked.
+  const workedDays = days.filter(d => !d.leave);
+  const totalDaysWorked = workedDays.length;
+  const leaveDays = days.reduce((s, d) => s + (d.leave_hours || 0), 0) / Math.min(8, hoursPerDay);
+  const totalHoursRaw = workedDays.reduce((s, d) => s + d.hours_raw, 0);
   const totalHoursBillable = days.reduce((s, d) => s + d.hours_capped, 0);
   const totalOvertime = days.reduce((s, d) => s + (d.overtime_hours || 0), 0);
 
@@ -656,6 +668,7 @@ export default function ContractorPayoutsPage() {
       hourlyRate: toPhp(displayHourlyRate),
       monthlyRate: toPhp(displayMonthlyRate),
       totalDaysWorked,
+      leaveDays,
       totalHoursRaw,
       totalHoursBillable,
       totalOvertime: displayOvertimeHours,
@@ -818,7 +831,7 @@ export default function ContractorPayoutsPage() {
               {/* Stats row */}
               <div className="px-6 py-4 border-b border-gray-50 grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
                 {[
-                  { label: 'Days Worked', value: totalDaysWorked, color: 'text-gray-900' },
+                  { label: leaveDays > 0 ? `Days Worked + ${leaveDays} Paid Leave` : 'Days Worked', value: totalDaysWorked, color: 'text-gray-900' },
                   { label: 'Hours Logged', value: `${totalHoursRaw.toFixed(1)}h`, color: 'text-gray-900' },
                   { label: 'Billable Hours', value: `${totalHoursBillable.toFixed(1)}h`, color: 'text-sky-700' },
                   { label: 'Overtime', value: displayOvertimeHours > 0 ? `+${displayOvertimeHours}h` : '—', color: displayOvertimeHours > 0 ? 'text-purple-700' : 'text-gray-400' },
@@ -838,7 +851,12 @@ export default function ContractorPayoutsPage() {
                     {days.map((d) => (
                       <div key={d.date} className="flex items-center gap-2 text-sm py-1.5 border-b border-gray-50 last:border-0">
                         <span className="text-gray-500 min-w-0 w-24 flex-shrink-0 text-xs">{fmtDate(d.date)}</span>
-                        <span className="text-gray-400 text-xs flex-shrink-0 hidden sm:block">{fmtTime(d.first_on)}<i className="ri-arrow-right-line text-gray-300 mx-1"></i>{fmtTime(d.last_off)}</span>
+                        {d.leave
+                          ? <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-full flex-shrink-0">Paid leave</span>
+                          : <span className="text-gray-400 text-xs flex-shrink-0 hidden sm:block">{fmtTime(d.first_on)}<i className="ri-arrow-right-line text-gray-300 mx-1"></i>{fmtTime(d.last_off)}</span>}
+                        {!d.leave && !!d.leave_hours && (
+                          <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-full flex-shrink-0">incl. {d.leave_hours}h paid leave</span>
+                        )}
                         <span className="flex-1 text-right">
                           <span className="font-medium text-gray-800 text-sm">{d.hours_capped.toFixed(2)}h</span>
                           {d.hours_raw > d.hours_capped && (

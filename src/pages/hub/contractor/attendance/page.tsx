@@ -3,7 +3,8 @@ import ContractorLayout from '@/pages/hub/components/ContractorLayout';
 import { useAuth } from '@/contexts/AuthContext';
 import { useDemo } from '@/contexts/DemoContext';
 import { supabase } from '@/lib/supabase';
-import { getPeriods, fmtTime, fmtDate } from '@/lib/formatUtils';
+import { getPeriods, fmtTime, fmtDate, localToday } from '@/lib/formatUtils';
+import { deriveHoursPerDay, fetchPaidLeave, paidLeaveHoursByUserDate } from '@/lib/payrollUtils';
 
 interface PunchRecord {
   status: 'on' | 'off';
@@ -37,7 +38,8 @@ function getDatesInRange(start: string, end: string): string[] {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   while (cur <= endDate && cur <= today) {
-    dates.push(cur.toISOString().slice(0, 10));
+    // Local date, not toISOString(): Manila midnight is still the day before in UTC.
+    dates.push(cur.toLocaleDateString('en-CA'));
     cur.setDate(cur.getDate() + 1);
   }
   return dates;
@@ -53,6 +55,8 @@ export default function ContractorAttendancePage() {
 
   const [myRecord, setMyRecord] = useState<MyAttendance | null>(null);
   const [dailyRecords, setDailyRecords] = useState<DailyRecord[]>([]);
+  const [leaveHours, setLeaveHours] = useState<Map<string, number>>(new Map());
+  const [onLeaveToday, setOnLeaveToday] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [lastRefresh, setLastRefresh] = useState<Date | null>(null);
@@ -120,13 +124,17 @@ export default function ContractorAttendancePage() {
     }
     if (!hubUser?.id || !selectedPeriod) return;
     setLoadingHistory(true);
-    const { data } = await supabase
-      .from('hub_daily_hours')
-      .select('date, hours_raw, hours_capped, overtime_hours, first_on, last_off')
-      .eq('user_id', hubUser.id)
-      .gte('date', selectedPeriod.start)
-      .lte('date', selectedPeriod.end)
-      .order('date', { ascending: false });
+    const [{ data }, { leaves }] = await Promise.all([
+      supabase
+        .from('hub_daily_hours')
+        .select('date, hours_raw, hours_capped, overtime_hours, first_on, last_off')
+        .eq('user_id', hubUser.id)
+        .gte('date', selectedPeriod.start)
+        .lte('date', selectedPeriod.end)
+        .order('date', { ascending: false }),
+      fetchPaidLeave(selectedPeriod.start, selectedPeriod.end, hubUser.id),
+    ]);
+    setLeaveHours(paidLeaveHoursByUserDate(leaves, [hubUser as any], selectedPeriod.start, selectedPeriod.end));
     setDailyRecords((data as DailyRecord[]) ?? []);
     setLoadingHistory(false);
   }, [hubUser?.id, selectedPeriod?.start, selectedPeriod?.end, isDemo]);
@@ -140,9 +148,18 @@ export default function ContractorAttendancePage() {
 
   useEffect(() => { fetchHistory(); }, [fetchHistory]);
 
+  useEffect(() => {
+    if (isDemo || !hubUser?.id) return;
+    const day = localToday();
+    fetchPaidLeave(day, day, hubUser.id).then(({ leaves }) =>
+      setOnLeaveToday(paidLeaveHoursByUserDate(leaves, [hubUser as any], day, day).size > 0));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hubUser?.id, isDemo]);
+
   const recordMap: Record<string, DailyRecord> = {};
   for (const r of dailyRecords) recordMap[r.date] = r;
 
+  const fullDay = Math.min(8, deriveHoursPerDay((hubUser as any)?.shift_start, (hubUser as any)?.shift_end));
   const allDates = selectedPeriod ? getDatesInRange(selectedPeriod.start, selectedPeriod.end) : [];
   const totalHours = dailyRecords.reduce((s, r) => s + (r.hours_capped || 0), 0);
   const totalOvertime = dailyRecords.reduce((s, r) => s + (r.overtime_hours || 0), 0);
@@ -217,11 +234,11 @@ export default function ContractorAttendancePage() {
                   : myRecord?.status === 'off' ? 'text-gray-700'
                   : 'text-amber-700'
                 }`}>
-                  {myRecord?.status === 'on' ? "You're Online" : myRecord?.status === 'off' ? 'Logged Off' : 'Not Clocked In'}
+                  {myRecord?.status === 'on' ? "You're Online" : myRecord?.status === 'off' ? 'Logged Off' : onLeaveToday ? 'On Paid Leave' : 'Not Clocked In'}
                 </p>
                 <p className="text-sm text-gray-500">
                   {myRecord?.status === 'absent'
-                    ? "Type On in Slack to clock in"
+                    ? (onLeaveToday ? 'Your leave for today is approved' : "Type On in Slack to clock in")
                     : `Last punch: ${formatTime(myRecord?.last_punch ?? null)}`}
                 </p>
               </div>
@@ -282,9 +299,10 @@ export default function ContractorAttendancePage() {
               {allDates.map(date => {
                 const rec = recordMap[date];
                 const present = rec && rec.hours_raw > 0;
+                const leave = leaveHours.get(`${hubUser?.id}::${date}`);
                 return (
                   <div key={date} className="flex items-center gap-3 px-4 py-3">
-                    <div className={`w-2 h-2 rounded-full flex-shrink-0 ${present ? 'bg-emerald-400' : 'bg-gray-200'}`} />
+                    <div className={`w-2 h-2 rounded-full flex-shrink-0 ${present ? 'bg-emerald-400' : leave ? 'bg-emerald-200' : 'bg-gray-200'}`} />
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium text-gray-800">{fmtDate(date)}</p>
                       {present && (
@@ -299,7 +317,12 @@ export default function ContractorAttendancePage() {
                         {rec.overtime_hours > 0 && (
                           <p className="text-xs text-purple-500">+{rec.overtime_hours}h OT</p>
                         )}
+                        {!!leave && leave < fullDay && (
+                          <p className="text-xs text-emerald-700">+ half-day paid leave</p>
+                        )}
                       </div>
+                    ) : leave ? (
+                      <span className="text-xs font-medium text-emerald-700 flex-shrink-0">Paid leave{leave < fullDay ? ' (half day)' : ''}</span>
                     ) : (
                       <span className="text-xs text-gray-300 flex-shrink-0">Absent</span>
                     )}

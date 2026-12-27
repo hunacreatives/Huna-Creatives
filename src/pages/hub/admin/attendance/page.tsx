@@ -4,6 +4,8 @@ import Avatar from '@/pages/hub/components/Avatar';
 import { supabase } from '@/lib/supabase';
 import { useDemo } from '@/contexts/DemoContext';
 import { DEMO_ATTENDANCE, DEMO_ATTENDANCE_HISTORY } from '@/lib/demoData';
+import { localToday } from '@/lib/formatUtils';
+import { fetchPaidLeave, paidLeaveHoursByUserDate } from '@/lib/payrollUtils';
 import EditHoursModal from './EditHoursModal';
 
 // ----- Types -----
@@ -35,6 +37,7 @@ interface HistoricalRow {
   last_off: string | null;
   worked: boolean;
   isDayOff?: boolean;
+  onLeave?: boolean; // approved paid leave, no hours logged
 }
 
 interface ContractorSummary {
@@ -42,6 +45,7 @@ interface ContractorSummary {
   full_name: string;
   department: string | null;
   start_date: string | null;
+  work_days?: string[] | null;
 }
 
 // ----- Helpers -----
@@ -105,10 +109,13 @@ async function generateAttendancePDF(start: string, end: string, label: string) 
   // Fetch contractors
   const { data: contractors } = await supabase
     .from('hub_users')
-    .select('id, full_name, department, start_date, payment_type')
+    .select('id, full_name, department, start_date, payment_type, work_days')
     .eq('status', 'active')
     .in('role', ['contractor', 'admin'])
     .neq('payment_type', 'project_based');
+
+  const { leaves } = await fetchPaidLeave(start, end);
+  const leaveHours = paidLeaveHoursByUserDate(leaves, contractors || [], start, end);
 
   const userMap: Record<string, { full_name: string; department: string | null; start_date: string | null }> = {};
   for (const u of contractors || []) {
@@ -146,6 +153,7 @@ async function generateAttendancePDF(start: string, end: string, label: string) 
   let tableRows = '';
   let totalWorked = 0;
   let totalAbsent = 0;
+  let totalLeave = 0;
   let totalHours = 0;
 
   for (const date of dates) {
@@ -161,8 +169,10 @@ async function generateAttendancePDF(start: string, end: string, label: string) 
     for (const c of eligibleOnDate) {
       const entry = dayEntries[c.id];
       const worked = !!entry;
-      const status = worked ? 'Worked' : 'Absent';
+      const onLeave = !worked && leaveHours.has(`${c.id}::${date}`);
+      const status = worked ? 'Worked' : onLeave ? 'Paid leave' : 'Absent';
       if (worked) { totalWorked++; totalHours += entry.hours_capped || 0; }
+      else if (onLeave) totalLeave++;
       else totalAbsent++;
 
       tableRows += `
@@ -174,7 +184,7 @@ async function generateAttendancePDF(start: string, end: string, label: string) 
           <td>${worked ? formatTime(entry.last_off) : '—'}</td>
           <td>${worked ? (entry.hours_capped || 0).toFixed(2) + 'h' : '—'}</td>
           <td>${worked && entry.overtime_hours > 0 ? '+' + entry.overtime_hours.toFixed(2) + 'h' : '—'}</td>
-          <td><span class="status-badge ${worked ? 'status-worked' : 'status-absent'}">${status}</span></td>
+          <td><span class="status-badge ${worked || onLeave ? 'status-worked' : 'status-absent'}">${status}</span></td>
         </tr>`;
     }
   }
@@ -249,6 +259,10 @@ async function generateAttendancePDF(start: string, end: string, label: string) 
       <div class="svalue">${totalAbsent}</div>
     </div>
     <div class="summary-item">
+      <div class="slabel">Paid Leave Days</div>
+      <div class="svalue">${totalLeave}</div>
+    </div>
+    <div class="summary-item">
       <div class="slabel">Total Hours</div>
       <div class="svalue" style="color:#FF6B35">${totalHours.toFixed(1)}h</div>
     </div>
@@ -286,6 +300,7 @@ export default function AdminAttendancePage() {
 
   // Live (today) state
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
+  const [onLeaveToday, setOnLeaveToday] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [lastRefresh, setLastRefresh] = useState<Date | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -312,6 +327,15 @@ export default function AdminAttendancePage() {
       setLastRefresh(new Date());
     }
 
+    const day = localToday();
+    const { leaves } = await fetchPaidLeave(day, day);
+    if (leaves.length > 0) {
+      const { data: users } = await supabase.from('hub_users').select('id, work_days').in('id', leaves.map(l => l.contractor_id));
+      setOnLeaveToday(new Set([...paidLeaveHoursByUserDate(leaves, users || [], day, day).keys()].map(k => k.split('::')[0])));
+    } else {
+      setOnLeaveToday(new Set());
+    }
+
     setLoading(false);
     setRefreshing(false);
   }, []);
@@ -333,6 +357,9 @@ export default function AdminAttendancePage() {
       .eq('status', 'active')
       .in('role', ['contractor', 'admin'])
       .neq('payment_type', 'project_based');
+
+    const { leaves } = await fetchPaidLeave(date, date);
+    const leaveHours = paidLeaveHoursByUserDate(leaves, contractors || [], date, date);
 
     const hoursMap: Record<string, typeof hoursData extends (infer T)[] | null ? T : never> = {};
     for (const h of hoursData || []) {
@@ -359,6 +386,7 @@ export default function AdminAttendancePage() {
         last_off: h?.last_off ?? null,
         worked: !!h,
         isDayOff: !h && isDayOff,
+        onLeave: !h && leaveHours.has(`${c.id}::${date}`),
       };
     });
 
@@ -430,15 +458,16 @@ export default function AdminAttendancePage() {
   }, [selectedDate]);
 
   // ----- Derived data -----
+  const isOnLeave = (r: AttendanceRecord) => r.status === 'absent' && !!r.hub_user_id && onLeaveToday.has(r.hub_user_id);
   const liveCounts = {
     on: records.filter(r => r.status === 'on').length,
     off: records.filter(r => r.status === 'off').length,
-    absent: records.filter(r => r.status === 'absent').length,
+    absent: records.filter(r => r.status === 'absent' && !isOnLeave(r)).length,
   };
 
   const histCounts = {
     worked: histRows.filter(r => r.worked).length,
-    absent: histRows.filter(r => !r.worked && !r.isDayOff && !(r.first_on && !r.last_off)).length,
+    absent: histRows.filter(r => !r.worked && !r.isDayOff && !r.onLeave && !(r.first_on && !r.last_off)).length,
     totalHours: histRows.reduce((s, r) => s + (r.hours_capped || 0), 0),
   };
 
@@ -446,13 +475,13 @@ export default function AdminAttendancePage() {
     ? records
     : filter === 'worked'
     ? records.filter(r => r.status === 'on' || r.status === 'off')
-    : records.filter(r => r.status === 'absent');
+    : records.filter(r => r.status === 'absent' && !isOnLeave(r));
 
   const filteredHist = filter === 'all'
     ? histRows
     : filter === 'worked'
     ? histRows.filter(r => r.worked)
-    : histRows.filter(r => !r.worked && !r.isDayOff);
+    : histRows.filter(r => !r.worked && !r.isDayOff && !r.onLeave);
 
   const displayDateLabel = isToday
     ? new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })
@@ -643,7 +672,7 @@ export default function AdminAttendancePage() {
                       <div className="relative flex-shrink-0">
                         <Avatar name={r.full_name} url={r.avatar_url} size={9} />
                         <span className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-white ${
-                          r.status === 'on' ? 'bg-emerald-500' : r.status === 'off' ? 'bg-gray-400' : 'bg-amber-400'
+                          r.status === 'on' ? 'bg-emerald-500' : r.status === 'off' ? 'bg-gray-400' : isOnLeave(r) ? 'bg-emerald-200' : 'bg-amber-400'
                         }`} />
                       </div>
                       <div className="flex-1 min-w-0">
@@ -654,9 +683,9 @@ export default function AdminAttendancePage() {
                         <div className="flex flex-col items-end sm:w-40 flex-shrink-0">
                           <div className="flex items-center gap-1.5">
                             <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                              r.status === 'on' ? 'bg-emerald-100 text-emerald-700' : r.status === 'off' ? 'bg-gray-100 text-gray-600' : 'bg-amber-100 text-amber-700'
+                              r.status === 'on' ? 'bg-emerald-100 text-emerald-700' : r.status === 'off' ? 'bg-gray-100 text-gray-600' : isOnLeave(r) ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-100 text-amber-700'
                             }`}>
-                              {r.status === 'on' ? 'Online' : r.status === 'off' ? 'Logged Off' : 'Not In'}
+                              {r.status === 'on' ? 'Online' : r.status === 'off' ? 'Logged Off' : isOnLeave(r) ? 'Paid Leave' : 'Not In'}
                             </span>
                             {r.overtime_today > 0 && (
                               <span className="hidden sm:inline-block px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-700">
@@ -671,7 +700,7 @@ export default function AdminAttendancePage() {
                               </span>
                             )}
                             <p className="text-xs text-gray-400">
-                              {r.status === 'absent' ? 'No punch today' : `Last: ${formatTime(r.last_punch)}`}
+                              {isOnLeave(r) ? 'Approved' : r.status === 'absent' ? 'No punch today' : `Last: ${formatTime(r.last_punch)}`}
                             </p>
                           </div>
                         </div>
@@ -766,10 +795,11 @@ export default function AdminAttendancePage() {
                             <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${
                               r.worked ? 'bg-emerald-100 text-emerald-700' :
                               r.first_on && !r.last_off ? 'bg-sky-100 text-sky-700' :
+                              r.onLeave ? 'bg-emerald-50 text-emerald-700' :
                               r.isDayOff ? 'bg-gray-100 text-gray-400' :
                               'bg-amber-100 text-amber-700'
                             }`}>
-                              {r.worked ? 'Worked' : r.first_on && !r.last_off ? 'In Progress' : r.isDayOff ? 'Day Off' : 'Absent'}
+                              {r.worked ? 'Worked' : r.first_on && !r.last_off ? 'In Progress' : r.onLeave ? 'Paid Leave' : r.isDayOff ? 'Day Off' : 'Absent'}
                             </span>
                             <button
                               onClick={() => setEditHours({ userId: r.id, fullName: r.full_name, currentHours: r.hours_raw })}

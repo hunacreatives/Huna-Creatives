@@ -11,7 +11,7 @@ import { createHubNotifications } from '@/lib/hubNotifications';
 import { NOTICE_DECISIONS } from '@/lib/noticeToExplain';
 import { getSetting, setSetting } from '@/lib/settings';
 import { DEMO_PAYOUTS, DEMO_CONTRACTORS } from '@/lib/demoData';
-import { computeFixedAccrual, computeSplitFixedAccrual, deriveHoursPerDay, isAutoPayrollUser, isScheduledWorkday, mergeLiveAttendanceIntoDailyHours, standardMonthlyHours } from '@/lib/payrollUtils';
+import { computeFixedAccrual, computeSplitFixedAccrual, creditPaidLeave, deriveHoursPerDay, fetchPaidLeave, isAutoPayrollUser, isScheduledWorkday, mergeLiveAttendanceIntoDailyHours, standardMonthlyHours } from '@/lib/payrollUtils';
 
 interface Contractor {
   id: string;
@@ -45,7 +45,7 @@ interface DayHours {
   date: string;
   billed: number;     // hours_capped — what they're paid for
   overtime: number;   // overtime_hours
-  leave?: boolean;    // credited from approved paid time off, not worked
+  leaveHours?: number; // part of billed credited from approved paid time off
 }
 
 interface PayRow {
@@ -96,8 +96,8 @@ function DailyBreakdownPanel({ days, fullDay }: { days: DayHours[]; fullDay: num
         <div key={d.date} className="flex items-center justify-between text-xs px-2.5 py-1.5 rounded-md bg-gray-50">
           <span className="font-medium text-gray-600">{formatDayLabel(d.date)}</span>
           <span className="flex items-center gap-2 tabular-nums">
-            {d.leave && <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-full">Paid leave</span>}
-            <span className={Math.round(d.billed * 60) < Math.round(fullDay * 60) && !d.leave ? 'text-amber-700 font-medium' : 'text-gray-700'}>
+            {!!d.leaveHours && <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-full">{d.leaveHours < fullDay ? `${formatHoursMinutes(d.leaveHours)} paid leave` : 'Paid leave'}</span>}
+            <span className={Math.round(d.billed * 60) < Math.round(fullDay * 60) && !d.leaveHours ? 'text-amber-700 font-medium' : 'text-gray-700'}>
               {formatHoursMinutes(d.billed)}
             </span>
             {d.overtime > 0 && <span className="text-violet-700 font-medium">+{formatHoursMinutes(d.overtime)} OT</span>}
@@ -1003,7 +1003,10 @@ export default function AdminPayrollPage() {
   // HR can tick both absences (no hours) and days logged but not worked.
   const noticeCandidateDays = (r: PayRow) => {
     const logged: Record<string, number> = {};
-    for (const d of r.dailyBreakdown) if (!d.leave) logged[d.date] = d.billed;
+    for (const d of r.dailyBreakdown) {
+      const worked = d.billed - (d.leaveHours ?? 0);
+      if (worked > 0 || !d.leaveHours) logged[d.date] = worked;
+    }
     // A period's end is its last working day; weekend shifts after it still belong to it.
     const [py, pm, pd] = selectedPeriod.start.split('-').map(Number);
     const calendarEnd = pd >= 16 ? `${selectedPeriod.start.slice(0, 8)}${String(new Date(py, pm, 0).getDate()).padStart(2, '0')}` : selectedPeriod.end;
@@ -1242,13 +1245,7 @@ export default function AdminPayrollPage() {
         .select('contractor_id, payment_date, overtime_pay, status')
         .eq('cutoff_start', selectedPeriod.start),
     ]);
-    const { data: approvedLeave } = await supabase
-      .from('hub_time_off')
-      .select('contractor_id, type, start_date, end_date, half_day')
-      .eq('status', 'approved')
-      .neq('type', 'unpaid')
-      .lte('start_date', selectedPeriod.end)
-      .gte('end_date', selectedPeriod.start);
+    const { leaves: approvedLeave } = await fetchPaidLeave(selectedPeriod.start, selectedPeriod.end);
 
     // Map contractor_id → payment_date for already-paid payouts (to exclude settled hours).
     const paidPaymentDateMap: Record<string, string> = {};
@@ -1273,40 +1270,16 @@ export default function AdminPayrollPage() {
       today,
     );
 
-    // Paid leave credit: approved leave (all types except unpaid) counts as
-    // 8h/day on the contractor's scheduled workdays — 4h for half-days — so
-    // leave days pay out without manual adjustments. Days that already have
-    // logged hours are skipped (no double credit), and the existing
-    // paid-payout date guard below still applies.
-    const contractorById: Record<string, any> = Object.fromEntries(eligibleContractors.map((c: any) => [c.id, c]));
-    const datesWithHours = new Set(mergedHoursRows.filter((h: any) => (h.hours_capped || 0) > 0).map((h: any) => `${h.user_id}::${h.date}`));
-    const leaveByDate: Record<string, Set<string>> = {};
-    for (const lv of approvedLeave || []) {
-      const c = contractorById[lv.contractor_id];
-      if (!c) continue;
-      const creditHours = lv.half_day ? 4 : 8;
-      const rangeEnd = lv.half_day ? lv.start_date : lv.end_date;
-      const from = lv.start_date < selectedPeriod.start ? selectedPeriod.start : lv.start_date;
-      const to = rangeEnd > selectedPeriod.end ? selectedPeriod.end : rangeEnd;
-      const cur = new Date(`${from}T00:00:00`);
-      const endD = new Date(`${to}T00:00:00`);
-      while (cur <= endD) {
-        const dateStr = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}-${String(cur.getDate()).padStart(2, '0')}`;
-        cur.setDate(cur.getDate() + 1);
-        if (!isScheduledWorkday(dateStr, c.work_days)) continue;
-        const key = `${lv.contractor_id}::${dateStr}`;
-        if (datesWithHours.has(key)) continue;
-        datesWithHours.add(key);
-        mergedHoursRows.push({ user_id: lv.contractor_id, date: dateStr, hours_capped: creditHours, hours_raw: creditHours, overtime_hours: 0 } as any);
-        (leaveByDate[lv.contractor_id] ??= new Set()).add(dateStr);
-      }
-    }
+    // Approved leave counts as paid hours; the paid-payout date guard below still applies.
+    const creditedHoursRows = creditPaidLeave(mergedHoursRows, approvedLeave, eligibleContractors, selectedPeriod.start, selectedPeriod.end);
+    const leaveByDate: Record<string, Record<string, number>> = {};
+    for (const h of creditedHoursRows) if (h.leave_hours) (leaveByDate[h.user_id] ??= {})[h.date] = h.leave_hours;
 
     // Per-user per-date hours map (for hourly proration)
     const hoursByDate: Record<string, Record<string, number>> = {};
     const overtimeByDate: Record<string, Record<string, number>> = {};
     const hoursMap: Record<string, { capped: number; raw: number; overtime: number; days: number }> = {};
-    for (const h of mergedHoursRows) {
+    for (const h of creditedHoursRows) {
       // Skip dates outside the selected period (live Slack data can include yesterday's entries)
       if (h.date < selectedPeriod.start || h.date > selectedPeriod.end) continue;
       // Skip hours already covered by a paid payout (on or before payment_date)
@@ -1508,7 +1481,7 @@ export default function AdminPayrollPage() {
           date,
           billed: parseFloat((billedByDate[date] || 0).toFixed(2)),
           overtime: parseFloat((otByDate[date] || 0).toFixed(2)),
-          leave: leaveByDate[c.id]?.has(date) || undefined,
+          leaveHours: leaveByDate[c.id]?.[date],
         }));
 
       return {

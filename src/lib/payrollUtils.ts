@@ -183,6 +183,116 @@ export function isScheduledWorkday(date: string, workDays: string[] | null | und
   return scheduled.has(new Date(`${date}T00:00:00`).getDay());
 }
 
+export type LeaveRow = {
+  contractor_id: string;
+  start_date: string;
+  end_date: string;
+  half_day?: boolean | null;
+};
+
+// Approved leave that pays (every type except unpaid) touching the date range.
+export async function fetchPaidLeave(start: string, end: string, userId?: string) {
+  let query = supabase
+    .from('hub_time_off')
+    .select('contractor_id, start_date, end_date, half_day')
+    .eq('status', 'approved')
+    .neq('type', 'unpaid')
+    .lte('start_date', end)
+    .gte('end_date', start);
+  if (userId) query = query.eq('contractor_id', userId);
+  const { data, error } = await query;
+  if (error) console.error('Failed to load approved leave:', error);
+  return { leaves: (data ?? []) as LeaveRow[], error };
+}
+
+type LeaveUser = { id: string; work_days?: string[] | null; shift_start?: string | null; shift_end?: string | null };
+
+// What a leave day is worth: the person's own shift, never more than 8h. A flat
+// 8h would pay someone on a 4h shift two days for one.
+function leaveDayHours(user: LeaveUser) {
+  return Math.min(8, deriveHoursPerDay(user.shift_start, user.shift_end));
+}
+
+type LeaveCredit = { leave?: boolean; leave_hours?: number };
+
+function localDateStr(d: Date) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// Hours each person is credited for paid leave: a full shift per scheduled
+// workday, half of it for a half-day. Keyed `${userId}::${date}`.
+export function paidLeaveHoursByUserDate(
+  leaves: LeaveRow[],
+  users: LeaveUser[],
+  start: string,
+  end: string,
+) {
+  const userById = new Map(users.map((u) => [u.id, u]));
+  const credit = new Map<string, number>();
+  for (const lv of leaves) {
+    const user = userById.get(lv.contractor_id);
+    if (!user) continue;
+    const rangeEnd = lv.half_day ? lv.start_date : lv.end_date;
+    const from = lv.start_date < start ? start : lv.start_date;
+    const to = rangeEnd > end ? end : rangeEnd;
+    const cur = new Date(`${from}T00:00:00`);
+    const last = new Date(`${to}T00:00:00`);
+    while (cur <= last) {
+      const date = localDateStr(cur);
+      cur.setDate(cur.getDate() + 1);
+      const key = `${user.id}::${date}`;
+      if (!isScheduledWorkday(date, user.work_days)) continue;
+      const hours = leaveDayHours(user) * (lv.half_day ? 0.5 : 1);
+      if (hours > (credit.get(key) ?? 0)) credit.set(key, hours);
+    }
+  }
+  return credit;
+}
+
+// Adds paid leave to the hours rows, so leave days pay out without manual
+// adjustments. A half-day is added to the hours worked that day, up to one full
+// day; full-day leave adds nothing to a day that already has logged hours.
+// `leave_hours` is the credited part, and `leave` marks days with leave only.
+// Every screen that turns hours into pay must go through this, or it will
+// disagree with the payroll page.
+export function creditPaidLeave<T extends DailyHoursRow>(
+  rows: T[],
+  leaves: LeaveRow[],
+  users: LeaveUser[],
+  start: string,
+  end: string,
+): Array<T & LeaveCredit> {
+  const result: Array<T & LeaveCredit> = [...rows];
+  const fullDayById = new Map(users.map((u) => [u.id, leaveDayHours(u)]));
+  const indexByKey = new Map(rows.map((r, i) => [`${r.user_id || ''}::${r.date}`, i]));
+  for (const [key, hours] of paidLeaveHoursByUserDate(leaves, users, start, end)) {
+    const i = indexByKey.get(key);
+    const [user_id, date] = key.split('::');
+    const fullDay = fullDayById.get(user_id) ?? 8;
+    const worked = i != null ? Number(result[i].hours_capped || 0) : 0;
+    if (i != null && worked > 0) {
+      const extra = hours < fullDay ? Math.min(hours, Math.max(0, fullDay - worked)) : 0;
+      if (extra > 0) result[i] = { ...result[i], hours_capped: worked + extra, leave_hours: extra };
+      continue;
+    }
+    const credited = {
+      overtime_hours: 0,
+      first_on: null,
+      last_off: null,
+      ...(i != null ? result[i] : {}),
+      user_id,
+      date,
+      hours_raw: hours,
+      hours_capped: hours,
+      leave: true,
+      leave_hours: hours,
+    } as unknown as T & LeaveCredit;
+    if (i != null) result[i] = credited;
+    else result.push(credited);
+  }
+  return result;
+}
+
 export function countScheduledHours(startDate: string, endDate: string, workDays: string[] | null | undefined) {
   if (!startDate || !endDate || endDate < startDate) return 0;
   return countWorkingDays(startDate, endDate, workDays || []) * 8;
@@ -191,7 +301,8 @@ export function countScheduledHours(startDate: string, endDate: string, workDays
 export function dateBefore(dateStr: string, days = 1) {
   const d = new Date(`${dateStr}T00:00:00`);
   d.setDate(d.getDate() - days);
-  return d.toISOString().slice(0, 10);
+  // Local date, not toISOString(): in Manila that lands one day too early.
+  return localDateStr(d);
 }
 
 function clampDayUnits(hours: number, scheduledDays: number, hoursPerDay = 8) {
@@ -278,7 +389,7 @@ export async function fetchPayrollTotal(
   liveAttendance?: LiveAttendanceRow[],
 ): Promise<number> {
   const today = localToday();
-  const [contractorsRes, hoursRes, allPayoutsRes] = await Promise.all([
+  const [contractorsRes, hoursRes, allPayoutsRes, { leaves }] = await Promise.all([
     supabase
       .from('hub_users')
       .select('id, full_name, role, currency, payment_type, hourly_rate, monthly_rate, start_date, work_days, shift_start, shift_end')
@@ -293,6 +404,7 @@ export async function fetchPayrollTotal(
       .from('hub_payouts')
       .select('contractor_id, status, payment_date, overtime_pay, adjustments')
       .eq('cutoff_start', periodStart),
+    fetchPaidLeave(periodStart, periodEnd),
   ]);
 
   const contractors = (contractorsRes.data || []).filter((c: any) =>
@@ -315,9 +427,10 @@ export async function fetchPayrollTotal(
   }
 
   const rawHoursRows = (hoursRes.data || []).map((h: any) => ({ ...h })) as DailyHoursRow[];
-  const mergedRows = liveAttendance
-    ? mergeLiveAttendanceIntoDailyHours(rawHoursRows, liveAttendance, eligibleIds, today)
+  const loggedRows = liveAttendance
+    ? mergeLiveAttendanceIntoDailyHours(rawHoursRows as any[], liveAttendance, eligibleIds, today) as DailyHoursRow[]
     : consolidateDailyHoursByUserDate(rawHoursRows);
+  const mergedRows = creditPaidLeave(loggedRows, leaves, contractors as any[], periodStart, periodEnd);
 
   const hoursByDate: Record<string, Record<string, number>> = {};
   const overtimeByDate: Record<string, Record<string, number>> = {};

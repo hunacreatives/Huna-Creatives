@@ -8,7 +8,7 @@ import { getSetting } from '@/lib/settings';
 import { supabase } from '@/lib/supabase';
 import { HubAnnouncement, HubRequest, HubTimeOff } from '@/lib/types';
 import { DEMO_ANNOUNCEMENTS, DEMO_REQUESTS, DEMO_TIME_OFF, DEMO_ATTENDANCE, DEMO_CONTRACTOR_PROJECTS, DEMO_CONTRACTOR_TASKS } from '@/lib/demoData';
-import { computeFixedAccrual, computeSplitFixedAccrual, deriveHoursPerDay, mergeLiveAttendanceIntoDailyHours, standardMonthlyHours } from '@/lib/payrollUtils';
+import { computeFixedAccrual, computeSplitFixedAccrual, creditPaidLeave, deriveHoursPerDay, fetchPaidLeave, mergeLiveAttendanceIntoDailyHours, standardMonthlyHours } from '@/lib/payrollUtils';
 import { getTaskAssigneeIds } from '@/lib/taskAssignments';
 
 interface ProjectTask {
@@ -441,7 +441,7 @@ export default function ContractorDashboard() {
           setActiveClients(clients);
         }, () => setActiveClients([]));
 
-      const [attResult, annResult, reqResult, toResult, slackResult, rateRes, payoutRes] = await Promise.all([
+      const [attResult, annResult, reqResult, toResult, slackResult, rateRes, payoutRes, leaveRes] = await Promise.all([
         supabase
           .from('hub_daily_hours')
           .select('hours_capped, overtime_hours, date')
@@ -462,14 +462,17 @@ export default function ContractorDashboard() {
           .eq('contractor_id', user.id)
           .eq('cutoff_start', periodStartStr)
           .maybeSingle(),
+        fetchPaidLeave(periodStartStr, periodEndStr, user.id),
       ]);
 
-      const days = mergeLiveAttendanceIntoDailyHours(
+      const loggedDays = mergeLiveAttendanceIntoDailyHours(
         ((attResult.data ?? []) as any[]).map((d: any) => ({ ...d, user_id: user.id })),
         (slackResult.data as any)?.attendance || [],
         [user.id],
         localToday(),
-      ).map(({ user_id: _userId, ...rest }) => rest);
+      );
+      const days = creditPaidLeave(loggedDays, leaveRes.leaves, [user as any], periodStartStr, periodEndStr)
+        .map(({ user_id: _userId, ...rest }) => rest);
       const totalHours = days.reduce((s: number, r: any) => s + (r.hours_capped || 0), 0);
       const totalOT    = days.reduce((s: number, r: any) => s + (r.overtime_hours || 0), 0);
       setHoursThisCutoff(parseFloat(totalHours.toFixed(2)));
