@@ -109,6 +109,15 @@ export default function CareersPage() {
     setErrorMsg('');
   };
 
+  // The form renders below the role details, so bring it into view once it exists.
+  const openApplication = (jobId: string) => {
+    setApplyingJobId(jobId);
+    resetApplicationState();
+    window.setTimeout(() => {
+      document.getElementById(`apply-${jobId}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 50);
+  };
+
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if ((hasOpenings && !activeJob) || formData.message.length > 500 || !canSubmit) return;
@@ -608,9 +617,10 @@ export default function CareersPage() {
             <div className="space-y-3 mb-10">
               {jobListings.map((job) => (
                 <div key={job.id}>
-                  <div className={`rounded-2xl p-5 md:p-6 border transition-all ${selectedJob?.id === job.id ? 'border-orange-500/40 bg-orange-50/60' : 'border-[#243037]/8 bg-white/70 hover:border-[#243037]/15'}`}>
+                  <div className={`rounded-2xl md:rounded-3xl p-6 sm:p-8 md:p-10 border bg-white transition-all ${selectedJob?.id === job.id ? 'border-[#243037]/15 shadow-[0_8px_32px_rgba(36,48,55,0.08)]' : 'border-[#243037]/10 hover:border-[#243037]/25'}`}>
                     <button
                       type="button"
+                      aria-expanded={selectedJob?.id === job.id}
                       onClick={() => {
                         const isClosing = selectedJob?.id === job.id;
                         setSelectedJob(isClosing ? null : job);
@@ -619,85 +629,72 @@ export default function CareersPage() {
                           resetApplicationState();
                         }
                       }}
-                      className="w-full text-left cursor-pointer"
+                      className="w-full text-left cursor-pointer flex items-start justify-between gap-4"
                     >
-                      <div className="flex flex-col md:flex-row md:items-start gap-4 md:gap-5">
-                        <div className="shrink-0">
-                          <i className={`text-[1.875rem] text-orange-400 ${job.portfolioRequired ? 'ri-palette-line' : 'ri-megaphone-line'}`} />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <div className="flex flex-wrap items-center gap-2 mb-1.5">
-                            <h2 className="font-display text-lg sm:text-xl md:text-2xl font-bold text-[#243037]">{job.title}</h2>
-                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold tracking-wider uppercase bg-[#075056]/10 text-[#075056] border border-[#075056]/20">Hiring</span>
-                          </div>
-                          <div className="flex flex-wrap gap-x-4 gap-y-1">
-                            <span className="text-[#243037]/45 text-[13px] sm:text-xs flex items-center gap-1.5"><i className="ri-map-pin-line text-orange-400/70" />{job.location}</span>
-                            <span className="text-[#243037]/45 text-[13px] sm:text-xs flex items-center gap-1.5"><i className="ri-briefcase-line text-orange-400/70" />{job.type}</span>
-                            <span className="text-[#243037]/45 text-[13px] sm:text-xs flex items-center gap-1.5"><i className="ri-time-line text-orange-400/70" />{job.shift}</span>
-                            <span className="text-[#243037]/45 text-[13px] sm:text-xs flex items-center gap-1.5"><i className="ri-calendar-line text-orange-400/70" />Starts {job.startDate}</span>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0 md:self-start">
-                          <span className="text-[#FF5B05] text-[13px] sm:text-xs font-medium">{selectedJob?.id === job.id ? 'Hide details' : 'View details'}</span>
-                          <i className={`ri-arrow-down-s-line text-[#FF5B05] transition-transform ${selectedJob?.id === job.id ? 'rotate-180' : ''}`} />
-                        </div>
-                      </div>
+                      <h2 className="font-display text-2xl md:text-3xl font-bold text-[#243037] leading-tight">{job.title}</h2>
+                      <span className="flex items-center gap-1.5 shrink-0 pt-1.5 text-[#243037]/70 text-sm font-medium">
+                        <span className="hidden sm:inline">{selectedJob?.id === job.id ? 'Hide details' : 'View details'}</span>
+                        <i className={`ri-arrow-down-s-line text-lg transition-transform ${selectedJob?.id === job.id ? 'rotate-180' : ''}`} />
+                      </span>
                     </button>
-                    {selectedJob?.id === job.id && (
-                      <div className="mt-5 pt-5 border-t border-[#243037]/8 space-y-5">
-                        <p className="text-[#243037]/55 text-[15px] sm:text-sm leading-relaxed max-w-3xl">{job.summary}</p>
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                          <div>
-                            <h3 className="text-[11px] font-semibold tracking-widest uppercase text-orange-400 mb-3">What You&apos;ll Do</h3>
-                            <ul className="space-y-2">
-                              {job.whatYoullDo.map((item) => (
-                                <li key={item} className="flex items-start gap-2.5 text-[#243037]/55 text-[13px] sm:text-xs leading-relaxed">
-                                  <i className="ri-arrow-right-s-line text-orange-400/60 mt-0.5 shrink-0" />
-                                  {item}
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                          <div>
-                            <h3 className="text-[11px] font-semibold tracking-widest uppercase text-orange-400 mb-3">What You Bring</h3>
-                            <ul className="space-y-2">
-                              {job.whatYouBring.map((item) => (
-                                <li key={item} className="flex items-start gap-2.5 text-[#243037]/55 text-[13px] sm:text-xs leading-relaxed">
-                                  <i className="ri-checkbox-circle-line text-orange-400/60 mt-0.5 shrink-0" />
-                                  {item}
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                          <div>
-                            <h3 className="text-[11px] font-semibold tracking-widest uppercase text-orange-400 mb-3">Why Join Us</h3>
-                            <ul className="space-y-2">
-                              {job.whyJoinUs.map((item) => (
-                                <li key={item} className="flex items-start gap-2.5 text-[#243037]/55 text-[13px] sm:text-xs leading-relaxed">
-                                  <i className="ri-star-line text-orange-400/60 mt-0.5 shrink-0" />
-                                  {item}
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
+
+                    <dl className="mt-5 grid grid-cols-2 md:flex md:flex-wrap gap-x-6 md:gap-x-12 gap-y-4">
+                      {[
+                        { label: 'Location', value: job.location },
+                        { label: 'Type', value: job.type },
+                        { label: 'Schedule', value: job.shift },
+                        { label: 'Start', value: job.startDate },
+                      ].filter((fact) => fact.value).map((fact) => (
+                        <div key={fact.label}>
+                          <dt className="text-sm text-[#243037]/65">{fact.label}</dt>
+                          <dd className="text-base font-semibold text-[#243037] leading-snug mt-0.5">{fact.value}</dd>
                         </div>
-                        {applyingJobId !== job.id ? (
-                          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pt-2">
-                            <p className="text-[#243037]/35 text-xs">
-                              This will open the application form for <span className="text-[#243037]/70">{job.title}</span> only.
-                            </p>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setApplyingJobId(job.id);
-                                resetApplicationState();
-                              }}
-                              className="w-full sm:w-auto max-w-full box-border px-5 py-3.5 sm:py-3 rounded-xl text-[13px] sm:text-xs font-semibold tracking-widest uppercase border border-[#FF5B05]/50 text-[#FF5B05] hover:bg-[#FF5B05]/10 transition-all hover:scale-[1.02] cursor-pointer whitespace-normal sm:whitespace-nowrap break-words text-center leading-snug"
-                            >
-                              Apply for {job.title}
-                            </button>
-                          </div>
-                        ) : applicationFormJSX(job)}
+                      ))}
+                    </dl>
+
+                    {selectedJob?.id === job.id && (
+                      <div className="mt-8">
+                        <p className="text-[#243037]/90 text-[17px] md:text-lg leading-relaxed max-w-[44rem] text-pretty">{job.summary}</p>
+                        {applyingJobId !== job.id && (
+                          <button
+                            type="button"
+                            onClick={() => openApplication(job.id)}
+                            className="mt-6 w-full sm:w-auto px-8 py-3.5 rounded-xl text-base font-semibold text-white bg-[#FF5B05] hover:bg-[#e65004] transition-colors cursor-pointer"
+                          >
+                            Apply for this role
+                          </button>
+                        )}
+
+                        <div className="mt-10">
+                          {[
+                            { heading: "What you'll do", items: job.whatYoullDo },
+                            { heading: 'What you bring', items: job.whatYouBring },
+                            { heading: 'Why join us', items: job.whyJoinUs },
+                          ].filter((section) => section.items.length > 0).map((section) => (
+                            <div key={section.heading} className="grid md:grid-cols-[13rem_1fr] gap-x-8 gap-y-4 py-8 border-t border-[#243037]/12">
+                              <h3 className="font-display text-lg font-bold text-[#243037] leading-snug">{section.heading}</h3>
+                              <ul className="list-disc pl-5 space-y-2.5 marker:text-[#243037]/40">
+                                {section.items.map((item) => (
+                                  <li key={item} className="pl-1 text-base leading-relaxed text-[#243037]/90 text-pretty">{item}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          ))}
+                        </div>
+
+                        <div id={`apply-${job.id}`} className="scroll-mt-28">
+                          {applyingJobId !== job.id ? (
+                            <div className="pt-8 border-t border-[#243037]/12">
+                              <button
+                                type="button"
+                                onClick={() => openApplication(job.id)}
+                                className="w-full sm:w-auto px-8 py-3.5 rounded-xl text-base font-semibold text-white bg-[#FF5B05] hover:bg-[#e65004] transition-colors cursor-pointer"
+                              >
+                                Apply for this role
+                              </button>
+                            </div>
+                          ) : applicationFormJSX(job)}
+                        </div>
                       </div>
                     )}
                   </div>
