@@ -48,6 +48,21 @@ interface DayHours {
   leaveHours?: number; // part of billed credited from approved paid time off
 }
 
+// An overtime line in the Edit Payroll dialog: the day it was worked and the
+// hours, kept as typed so a half-typed number doesn't jump around.
+interface OTEntry {
+  date: string;
+  hours: string;
+}
+
+// Total hours across the dialog's overtime lines; blank or bad numbers count as 0.
+function sumOTEntries(entries: OTEntry[]): number {
+  return entries.reduce((s, e) => {
+    const h = parseFloat(e.hours);
+    return s + (isNaN(h) ? 0 : h);
+  }, 0);
+}
+
 interface PayRow {
   contractor: Contractor;
   hours: number;
@@ -228,10 +243,12 @@ export default function AdminPayrollPage() {
   const [editRowId, setEditRowId] = useState<string | null>(null);
   const [editHours, setEditHours] = useState('');
   const [editPay, setEditPay] = useState('');
-  const [editOTHours, setEditOTHours] = useState('');
-  const [editOTDate, setEditOTDate] = useState('');
+  // One line per day overtime was worked. The dialog used to hold a single
+  // hours box and a single date, and saving moved all the period's overtime onto
+  // that date -- so adding a second day wiped the first.
+  const [editOTEntries, setEditOTEntries] = useState<OTEntry[]>([]);
   const [editOTRate, setEditOTRate] = useState('');
-  const [rowOverrides, setRowOverrides] = useState<Record<string, { hours?: number; pay?: number; otHours?: number; otRate?: number; otDate?: string }>>({});
+  const [rowOverrides, setRowOverrides] = useState<Record<string, { hours?: number; pay?: number; otHours?: number; otRate?: number; otEntries?: OTEntry[] }>>({});
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set());
   const toggleRowExpanded = (id: string) =>
     setExpandedRows((prev) => {
@@ -262,12 +279,16 @@ export default function AdminPayrollPage() {
     const p = payoutsMap[r.contractor.id];
     setEditHours(String(override?.hours ?? r.cappedHours));
     setEditPay(String(override?.pay !== undefined ? override.pay : parseFloat(r.pay.toFixed(2))));
-    setEditOTHours(String(override?.otHours !== undefined ? override.otHours : r.overtimeHours));
     setEditOTRate(String(override?.otRate !== undefined ? override.otRate : r.derivedHourlyRate));
-    // The day the overtime is already recorded against, so the dialog shows what
-    // is stored rather than asking again. Blank when there is none, which is what
-    // used to send the save path guessing.
-    setEditOTDate(override?.otDate ?? (r.dailyBreakdown.find(d => (d.overtime || 0) > 0)?.date ?? ''));
+    // Every day that already carries overtime gets its own line, so the dialog
+    // shows what is stored. With none, one blank line to fill in. If the payslip
+    // has overtime hours but no day on record at all, the hours are kept on a
+    // line with a blank date, and Save asks for the day.
+    const storedOT: OTEntry[] = r.dailyBreakdown
+      .filter(d => (d.overtime || 0) > 0)
+      .map(d => ({ date: d.date, hours: String(d.overtime) }));
+    if (!storedOT.length && r.overtimeHours > 0) storedOT.push({ date: '', hours: String(r.overtimeHours) });
+    setEditOTEntries(override?.otEntries ?? (storedOT.length ? storedOT : [{ date: '', hours: '' }]));
     setEditAdjItems((p?.adjustments || []).map((a: any) => ({ ...a, type: a.type || 'other' })));
     setEditAdjLabel('');
     setEditAdjAmount('');
@@ -310,135 +331,96 @@ export default function AdminPayrollPage() {
 
     const h = parseFloat(editHours);
     const p = parseFloat(editPay);
-    // An empty OT field means no overtime. parseFloat('') is NaN, and NaN was
-    // checked in three places below -- so clearing the box skipped the write
-    // entirely and the hours stayed on the payslip. Typing 0 worked; deleting
-    // the value silently did nothing.
-    const otRaw = editOTHours.trim();
-    const otH = otRaw === '' ? 0 : parseFloat(otRaw);
     const otR = parseFloat(editOTRate);
+
+    // Overtime, one line per day. An empty hours box means no overtime on that
+    // line (clearing it removes the hours, same as typing 0). Lines on the same
+    // day are added together, since the database keeps one row per day.
+    const today = localToday();
+    const otByDate: Record<string, number> = {};
+    for (const entry of editOTEntries) {
+      const raw = entry.hours.trim();
+      const hrs = raw === '' ? 0 : parseFloat(raw);
+      if (isNaN(hrs) || hrs < 0) {
+        alert('Overtime hours must be a number of 0 or more.');
+        setEditSaving(false);
+        return;
+      }
+      if (hrs === 0) continue;
+      if (!entry.date) {
+        alert('Pick the day each overtime entry was worked.');
+        setEditSaving(false);
+        return;
+      }
+      if (entry.date > today) {
+        alert(`Overtime can't be dated in the future (${formatDayLabel(entry.date)}).`);
+        setEditSaving(false);
+        return;
+      }
+      if (entry.date < selectedPeriod.start || entry.date > selectedPeriod.end) {
+        alert(`${formatDayLabel(entry.date)} is outside this pay period (${selectedPeriod.label}).`);
+        setEditSaving(false);
+        return;
+      }
+      otByDate[entry.date] = (otByDate[entry.date] || 0) + hrs;
+    }
+    const otH = parseFloat(Object.values(otByDate).reduce((s, x) => s + x, 0).toFixed(2));
+    const otEntriesSaved: OTEntry[] = Object.keys(otByDate).sort()
+      .map(date => ({ date, hours: String(otByDate[date]) }));
+
     setRowOverrides(prev => ({
       ...prev,
       [contractorId]: {
         hours: isNaN(h) ? undefined : h,
         pay: isNaN(p) ? undefined : p,
-        otHours: isNaN(otH) ? undefined : otH,
-        otDate: editOTDate || undefined,
+        otHours: otH,
+        otEntries: otEntriesSaved,
         otRate: isNaN(otR) ? undefined : otR,
       },
     }));
 
     const row = rows.find(r => r.contractor.id === contractorId);
     const basePay = isNaN(p) ? (row?.pay ?? 0) : p;
-    const computedOTPay = (!isNaN(otH) && !isNaN(otR)) ? otH * otR : (row?.overtimePay ?? 0);
+    const computedOTPay = !isNaN(otR) ? otH * otR : (row?.overtimePay ?? 0);
     const adjTotal = finalAdjItems.reduce((s, i) => s + i.amount, 0);
     const finalPay = basePay + computedOTPay + adjTotal;
 
-    // Write edited OT hours back to hub_daily_hours and mark them manual so Slack sync
-    // cannot overwrite them. Always write when OT > 0 (not just when value changed).
-    if (!isNaN(otH) && row && editOTDate) {
-      // The dialog now asks which day. Clear OT from every other day in the
-      // period first, so correcting a wrong date moves the hours instead of
-      // duplicating them, then write the total to the named day without
-      // touching the hours actually worked on it.
-      await supabase
+    // Write each day's overtime back to hub_daily_hours and mark it manual so the
+    // Slack sync can't overwrite it. Days in the period that carried overtime but
+    // are no longer in the dialog go back to 0, so removing a line or fixing a
+    // wrong date moves the hours instead of duplicating them. Hours actually
+    // worked on each day are never touched.
+    if (row) {
+      const now = new Date().toISOString();
+      const { data: existingOT } = await supabase
         .from('hub_daily_hours')
-        .update({ overtime_hours: 0, is_manual: true, updated_at: new Date().toISOString() })
+        .select('date')
         .eq('user_id', contractorId)
         .gte('date', selectedPeriod.start)
         .lte('date', selectedPeriod.end)
-        .neq('date', editOTDate)
         .gt('overtime_hours', 0);
+      const removedDates = (existingOT ?? [])
+        .map((d: any) => d.date as string)
+        .filter(date => !(date in otByDate));
+      if (removedDates.length) {
+        await supabase.from('hub_daily_hours')
+          .update({ overtime_hours: 0, is_manual: true, updated_at: now })
+          .eq('user_id', contractorId)
+          .in('date', removedDates);
+      }
 
-      if (otH > 0) {
-        const { data: existingRow } = await supabase.from('hub_daily_hours')
-          .select('id').eq('user_id', contractorId).eq('date', editOTDate).maybeSingle();
-        if (existingRow) {
+      for (const [date, hrs] of Object.entries(otByDate)) {
+        const { data: dayRow } = await supabase.from('hub_daily_hours')
+          .select('id').eq('user_id', contractorId).eq('date', date).maybeSingle();
+        if (dayRow) {
           await supabase.from('hub_daily_hours')
-            .update({ overtime_hours: otH, is_manual: true, updated_at: new Date().toISOString() })
-            .eq('user_id', contractorId).eq('date', editOTDate);
+            .update({ overtime_hours: hrs, is_manual: true, updated_at: now })
+            .eq('user_id', contractorId).eq('date', date);
         } else {
           await supabase.from('hub_daily_hours').insert({
-            user_id: contractorId, date: editOTDate, overtime_hours: otH,
+            user_id: contractorId, date, overtime_hours: hrs,
             hours_capped: 0, hours_raw: 0, is_manual: true,
           });
-        }
-      } else {
-        await supabase.from('hub_daily_hours')
-          .update({ overtime_hours: 0, is_manual: true, updated_at: new Date().toISOString() })
-          .eq('user_id', contractorId).eq('date', editOTDate);
-      }
-    } else if (!isNaN(otH) && row) {
-      const { data: dailyRows } = await supabase
-        .from('hub_daily_hours')
-        .select('date, overtime_hours')
-        .eq('user_id', contractorId)
-        .gte('date', selectedPeriod.start)
-        .lte('date', selectedPeriod.end)
-        .gt('overtime_hours', 0)
-        .order('date', { ascending: true });
-
-      if (dailyRows && dailyRows.length > 0) {
-        // Mark all existing OT days as manual so Slack can't overwrite them,
-        // and consolidate the adjusted total onto the last OT day.
-        const otDays = [...dailyRows];
-        const lastOTDate = otDays[otDays.length - 1].date;
-        const otherDays = otDays.slice(0, -1);
-        const otherTotal = otherDays.reduce((s: number, d: any) => s + (d.overtime_hours || 0), 0);
-        const lastDayOT = Math.max(0, otH - otherTotal);
-        // Mark other OT days as manual (preserve their hours, just set flag)
-        await Promise.all(otherDays.map((d: any) =>
-          supabase.from('hub_daily_hours').update({ is_manual: true, updated_at: new Date().toISOString() })
-            .eq('user_id', contractorId).eq('date', d.date)
-        ));
-        await supabase.from('hub_daily_hours').upsert({
-          user_id: contractorId,
-          date: lastOTDate,
-          overtime_hours: lastDayOT,
-          is_manual: true,
-          updated_at: new Date().toISOString(),
-        }, { onConflict: 'user_id,date' });
-      } else if (otH > 0) {
-        // No daily-hours row in this period already carries OT. The old code put
-        // the hours on selectedPeriod.end, which invents a date -- and on a
-        // current period that date has not happened yet, so a payslip showed
-        // overtime dated in the future.
-        //
-        // The contractor filed the OT against a real date, so use that. The
-        // lookup above misses it because it filters on overtime_hours > 0: a day
-        // worked with the OT not yet recorded has a row, just a zero one.
-        const { data: otReqs } = await supabase
-          .from('hub_overtime_requests')
-          .select('date')
-          .eq('contractor_id', contractorId)
-          .eq('status', 'approved')
-          .gte('date', selectedPeriod.start)
-          .lte('date', selectedPeriod.end)
-          .order('date', { ascending: true });
-
-        // Failing that, the most recent day actually worked -- still a real date
-        // someone can check against a timesheet. Period end is used only when the
-        // period is over, so it can never be in the future.
-        const { data: workedDays } = await supabase
-          .from('hub_daily_hours')
-          .select('date')
-          .eq('user_id', contractorId)
-          .gte('date', selectedPeriod.start)
-          .lte('date', selectedPeriod.end)
-          .order('date', { ascending: true });
-
-        const today = localToday();
-        const lastDay =
-          otReqs?.length ? otReqs[otReqs.length - 1].date
-          : workedDays?.length ? workedDays[workedDays.length - 1].date
-          : (selectedPeriod.end <= today ? selectedPeriod.end : today);
-        const { data: lastDayRow } = await supabase.from('hub_daily_hours')
-          .select('id').eq('user_id', contractorId).eq('date', lastDay).maybeSingle();
-        if (lastDayRow) {
-          await supabase.from('hub_daily_hours').update({ overtime_hours: otH, is_manual: true, updated_at: new Date().toISOString() })
-            .eq('user_id', contractorId).eq('date', lastDay);
-        } else {
-          await supabase.from('hub_daily_hours').insert({ user_id: contractorId, date: lastDay, overtime_hours: otH, hours_capped: 0, hours_raw: 0, is_manual: true });
         }
       }
     }
@@ -2544,8 +2526,11 @@ export default function AdminPayrollPage() {
         const c = editRow.contractor;
         const adjTotal = editAdjItems.reduce((s, i) => s + i.amount, 0);
         const basePay = parseFloat(editPay) || editRow.pay;
-        const otHoursVal = parseFloat(editOTHours) || 0;
+        const otHoursVal = parseFloat(sumOTEntries(editOTEntries).toFixed(2));
         const otRateVal = parseFloat(editOTRate) || 0;
+        const otMaxDate = selectedPeriod.end < localToday() ? selectedPeriod.end : localToday();
+        const updateOTEntry = (idx: number, patch: Partial<OTEntry>) =>
+          setEditOTEntries(prev => prev.map((e, i) => i === idx ? { ...e, ...patch } : e));
         const otPay = otHoursVal * otRateVal;
         const grandTotal = basePay + otPay + adjTotal;
         return (
@@ -2600,27 +2585,36 @@ export default function AdminPayrollPage() {
                 {/* Overtime */}
                 <div>
                   <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">Overtime</p>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-medium text-gray-600">OT Hours</label>
-                      <input type="number" value={editOTHours} onChange={e => setEditOTHours(e.target.value)} step="0.5" min="0"
-                        className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF6B35]/30 focus:border-[#FF6B35]" />
-                      <p className="text-[10px] text-gray-400">Approved: {editRow.overtimeHours}h</p>
+                  <div className="space-y-1.5 mb-3">
+                    <label className="text-xs font-medium text-gray-600">OT Rate (₱/hr)</label>
+                    <input type="number" value={editOTRate} onChange={e => setEditOTRate(e.target.value)} step="0.01" min="0"
+                      className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF6B35]/30 focus:border-[#FF6B35]" />
+                    <p className="text-[10px] text-gray-400">Computed: {fmt(editRow.derivedHourlyRate, 'PHP')}/hr</p>
+                  </div>
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-[1fr_5.5rem_2rem] gap-2 text-xs font-medium text-gray-600">
+                      <span>OT Date</span><span>Hours</span><span></span>
                     </div>
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-medium text-gray-600">OT Rate (₱/hr)</label>
-                      <input type="number" value={editOTRate} onChange={e => setEditOTRate(e.target.value)} step="0.01" min="0"
-                        className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF6B35]/30 focus:border-[#FF6B35]" />
-                      <p className="text-[10px] text-gray-400">Computed: {fmt(editRow.derivedHourlyRate, 'PHP')}/hr</p>
-                    </div>
-                    <div className="space-y-1.5 col-span-2">
-                      <label className="text-xs font-medium text-gray-600">OT Date</label>
-                      <input type="date" value={editOTDate} onChange={e => setEditOTDate(e.target.value)}
-                        min={selectedPeriod.start}
-                        max={selectedPeriod.end < localToday() ? selectedPeriod.end : localToday()}
-                        className="w-full min-w-0 border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF6B35]/30 focus:border-[#FF6B35]" />
-                      <p className="text-[10px] text-gray-400">The day the overtime was worked. Cannot be a future date.</p>
-                    </div>
+                    {editOTEntries.map((entry, idx) => (
+                      <div key={idx} className="grid grid-cols-[1fr_5.5rem_2rem] gap-2 items-center">
+                        <input type="date" value={entry.date} onChange={e => updateOTEntry(idx, { date: e.target.value })}
+                          min={selectedPeriod.start}
+                          max={otMaxDate}
+                          className="w-full min-w-0 border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF6B35]/30 focus:border-[#FF6B35]" />
+                        <input type="number" value={entry.hours} onChange={e => updateOTEntry(idx, { hours: e.target.value })} step="0.5" min="0" placeholder="0"
+                          className="w-full min-w-0 border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF6B35]/30 focus:border-[#FF6B35]" />
+                        <button type="button" aria-label="Remove this overtime day"
+                          onClick={() => setEditOTEntries(prev => prev.length > 1 ? prev.filter((_, i) => i !== idx) : [{ date: '', hours: '' }])}
+                          className="text-gray-300 hover:text-rose-400 cursor-pointer">
+                          <i className="ri-delete-bin-line text-sm"></i>
+                        </button>
+                      </div>
+                    ))}
+                    <button type="button" onClick={() => setEditOTEntries(prev => [...prev, { date: '', hours: '' }])}
+                      className="text-xs font-medium text-[#FF6B35] hover:text-[#e55a27] cursor-pointer">
+                      + Add another day
+                    </button>
+                    <p className="text-[10px] text-gray-400">One line per day the overtime was worked. Dates can't be in the future. Approved: {editRow.overtimeHours}h</p>
                   </div>
                   {otPay > 0 && (
                     <p className="text-[10px] text-gray-400 mt-1.5">OT pay: {fmt(otPay, 'PHP')}</p>
@@ -2716,7 +2710,7 @@ export default function AdminPayrollPage() {
 
               <div className="px-5 pb-4 pt-3 border-t border-gray-100 flex justify-between gap-2 flex-shrink-0">
                 <button
-                  onClick={() => { setRowOverrides(prev => { const n = { ...prev }; delete n[editRowId!]; return n; }); setEditAdjItems([]); setEditOTHours(''); setEditOTDate(''); setEditOTRate(''); setEditRowId(null); }}
+                  onClick={() => { setRowOverrides(prev => { const n = { ...prev }; delete n[editRowId!]; return n; }); setEditAdjItems([]); setEditOTEntries([]); setEditOTRate(''); setEditRowId(null); }}
                   className="px-3 py-2 text-xs text-rose-400 hover:text-rose-600 cursor-pointer"
                 >
                   Reset all
