@@ -249,6 +249,16 @@ export default function AdminPayrollPage() {
   const [editOTEntries, setEditOTEntries] = useState<OTEntry[]>([]);
   const [editOTRate, setEditOTRate] = useState('');
   const [rowOverrides, setRowOverrides] = useState<Record<string, { hours?: number; pay?: number; otHours?: number; otRate?: number; otEntries?: OTEntry[] }>>({});
+  // One answer to "what base pay does this person get", used by the cards, the
+  // Total, approvals and the fund transfer alike, so they can't disagree. An
+  // unsaved edit in this tab wins, then HR's saved base-pay edit, then the pay
+  // worked out from hours.
+  const resolveBasePay = (contractorId: string, computedPay: number) => {
+    const override = rowOverrides[contractorId];
+    if (override?.pay !== undefined) return override.pay;
+    const savedBase = payoutsMap[contractorId]?.base_pay_override;
+    return savedBase != null ? Number(savedBase) : computedPay;
+  };
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set());
   const toggleRowExpanded = (id: string) =>
     setExpandedRows((prev) => {
@@ -278,7 +288,7 @@ export default function AdminPayrollPage() {
     const override = rowOverrides[r.contractor.id];
     const p = payoutsMap[r.contractor.id];
     setEditHours(String(override?.hours ?? r.cappedHours));
-    setEditPay(String(override?.pay !== undefined ? override.pay : parseFloat(r.pay.toFixed(2))));
+    setEditPay(String(parseFloat(resolveBasePay(r.contractor.id, r.pay).toFixed(2))));
     setEditOTRate(String(override?.otRate !== undefined ? override.otRate : r.derivedHourlyRate));
     // Every day that already carries overtime gets its own line, so the dialog
     // shows what is stored. With none, one blank line to fill in. If the payslip
@@ -368,19 +378,26 @@ export default function AdminPayrollPage() {
     const otEntriesSaved: OTEntry[] = Object.keys(otByDate).sort()
       .map(date => ({ date, hours: String(otByDate[date]) }));
 
+    const row = rows.find(r => r.contractor.id === contractorId);
+    // The pay box opens filled with the pay worked out from hours. Saving it
+    // unchanged is not a base-pay edit: storing it would freeze today's figure,
+    // and a later change to the hours (5 regular + 3 OT instead of 8 + 3) would
+    // show on the card and Total but not reach the approval or the transfer.
+    const payEdited = !isNaN(p) && (row ? Math.abs(p - parseFloat(row.pay.toFixed(2))) >= 0.005 : true);
+    const basePayEdit = payEdited ? p : undefined;
+
     setRowOverrides(prev => ({
       ...prev,
       [contractorId]: {
         hours: isNaN(h) ? undefined : h,
-        pay: isNaN(p) ? undefined : p,
+        pay: basePayEdit,
         otHours: otH,
         otEntries: otEntriesSaved,
         otRate: isNaN(otR) ? undefined : otR,
       },
     }));
 
-    const row = rows.find(r => r.contractor.id === contractorId);
-    const basePay = isNaN(p) ? (row?.pay ?? 0) : p;
+    const basePay = basePayEdit !== undefined ? basePayEdit : (row?.pay ?? 0);
     const computedOTPay = !isNaN(otR) ? otH * otR : (row?.overtimePay ?? 0);
     const adjTotal = finalAdjItems.reduce((s, i) => s + i.amount, 0);
     const finalPay = basePay + computedOTPay + adjTotal;
@@ -469,7 +486,7 @@ export default function AdminPayrollPage() {
       overtime_pay: computedOTPay,
       adjustments: finalAdjItems,
       // HR's base-pay edit, kept on the row so approving after a reload uses it.
-      base_pay_override: isNaN(p) ? null : p,
+      base_pay_override: basePayEdit ?? null,
     };
     if (existing) {
       const { error } = await supabase.from('hub_payouts')
@@ -574,8 +591,7 @@ export default function AdminPayrollPage() {
     setWorkflowLoading(true);
     const row = rows.find(r => r.contractor.id === contractorId);
     const override = rowOverrides[contractorId];
-    const savedBase = payoutsMap[contractorId]?.base_pay_override;
-    const basePay = override?.pay !== undefined ? override.pay : (savedBase != null ? Number(savedBase) : computedPay);
+    const basePay = resolveBasePay(contractorId, computedPay);
     const otPay = override?.otHours !== undefined && override?.otRate !== undefined
       ? override.otHours * override.otRate
       : (row?.overtimePay ?? 0);
@@ -624,8 +640,7 @@ export default function AdminPayrollPage() {
     const now = new Date().toISOString();
     await Promise.all(toApprove.map(async r => {
       const override = rowOverrides[r.contractor.id];
-      const savedBase = payoutsMap[r.contractor.id]?.base_pay_override;
-      const basePay = override?.pay !== undefined ? override.pay : (savedBase != null ? Number(savedBase) : r.pay);
+      const basePay = resolveBasePay(r.contractor.id, r.pay);
       const otPay = override?.otHours !== undefined && override?.otRate !== undefined
         ? override.otHours * override.otRate
         : r.overtimePay;
@@ -1499,7 +1514,7 @@ export default function AdminPayrollPage() {
   const totalPay = rows.reduce((s, r) => {
     const p = payoutsMap[r.contractor.id];
     const override = rowOverrides[r.contractor.id];
-    const basePay = override?.pay !== undefined ? override.pay : r.pay;
+    const basePay = resolveBasePay(r.contractor.id, r.pay);
     const otPay = override?.otHours !== undefined && override?.otRate !== undefined
       ? override.otHours * override.otRate
       : r.overtimePay;
@@ -1515,7 +1530,7 @@ export default function AdminPayrollPage() {
     }
 
     const override = rowOverrides[row.contractor.id];
-    const basePay = override?.pay !== undefined ? override.pay : row.pay;
+    const basePay = resolveBasePay(row.contractor.id, row.pay);
     const otPay = override?.otHours !== undefined && override?.otRate !== undefined
       ? override.otHours * override.otRate
       : row.overtimePay;
@@ -1855,7 +1870,7 @@ export default function AdminPayrollPage() {
                       const adjs: any[] = p?.adjustments || [];
                       const adjTotal = adjs.reduce((s: number, a: any) => s + (a.amount || 0), 0);
                       const override = rowOverrides[c.id];
-                      const displayPay = override?.pay !== undefined ? override.pay : r.pay;
+                      const displayPay = resolveBasePay(c.id, r.pay);
                       const displayOT = override?.otHours !== undefined && override?.otRate !== undefined ? override.otHours * override.otRate : r.overtimePay;
                       const total = getRowDisplayTotal(r);
                       const rate = c.payment_type === 'fixed' ? `${c.monthly_rate}/mo` : `${c.hourly_rate}/hr`;
@@ -1955,7 +1970,7 @@ export default function AdminPayrollPage() {
                 ? isUSD ? `$${(c.monthly_rate || 0).toLocaleString()}/mo` : `₱${(c.monthly_rate || 0).toLocaleString('en-PH', { maximumFractionDigits: 0 })}/mo`
                 : isUSD ? `$${c.hourly_rate}/hr` : `₱${(c.hourly_rate || 0).toLocaleString('en-PH', { maximumFractionDigits: 0 })}/hr`;
               const override = rowOverrides[c.id];
-              const displayPay = override?.pay !== undefined ? override.pay : r.pay;
+              const displayPay = resolveBasePay(c.id, r.pay);
               const displayHours = override?.hours !== undefined ? override.hours : r.cappedHours;
               const p = payoutsMap[c.id];
               // If already paid but new hours exist (post-payment), reset to pending so admin can approve the new hours
@@ -2164,7 +2179,7 @@ export default function AdminPayrollPage() {
                       : null;
                     const hoursExceeded = r.hours > r.cappedHours;
                     const override = rowOverrides[c.id];
-                    const displayPay = override?.pay !== undefined ? override.pay : r.pay;
+                    const displayPay = resolveBasePay(c.id, r.pay);
                     const displayHours = override?.hours !== undefined ? override.hours : r.cappedHours;
                     const p = payoutsMap[c.id];
                     const effectivePayout = (p?.status === 'paid' && r.cappedHours > 0) ? null : p;
